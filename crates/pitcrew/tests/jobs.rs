@@ -9,6 +9,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::{card, project, slow, writer};
+use pitcrew::inbox;
 use pitcrew::jobs::{JobError, JobManager};
 use pitcrew::map::ExplorationMap;
 use pitcrew_core::ledger::summarize;
@@ -41,6 +42,9 @@ async fn card_to_merged_change() {
         "nothing merges before approval"
     );
 
+    let all = jobs.list(&JobFilter::default()).unwrap();
+    assert_eq!(inbox::waiting(&all).len(), 1);
+    assert!(inbox::digest(&all, 0, 0).starts_with("waiting for approval: 1"));
     jobs.apply(id).unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("out.txt")).unwrap(),

@@ -28,6 +28,19 @@ enum Command {
     Status,
     /// Show how each worker has done: pass rate and tokens per accepted task.
     Stats,
+    /// List changes waiting for your approval.
+    Inbox,
+    /// Merge one job's change into your branch.
+    Apply {
+        /// The job id.
+        job: String,
+    },
+    /// What needs you, and what happened lately.
+    Digest {
+        /// How far back to look.
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
+    },
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -86,6 +99,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
+        Command::Inbox => commands::inbox(&dir, &mut out)?,
+        Command::Apply { job } => commands::apply(&dir, &job, &mut out)?,
+        Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
         Command::Config {
             action: ConfigAction::Check,

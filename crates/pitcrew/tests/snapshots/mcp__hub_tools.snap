@@ -200,6 +200,13 @@ expression: shapes
   },
   {
     "input": {
+      "properties": {},
+      "type": "object"
+    },
+    "name": "inbox_list"
+  },
+  {
+    "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "job_id": {

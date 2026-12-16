@@ -17,6 +17,7 @@ use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
+use crate::inbox;
 use crate::jobs::JobManager;
 use crate::mcp::HubServer;
 
@@ -298,6 +299,51 @@ pub fn stats(dir: &Path, out: &mut impl Write) -> Result<()> {
         .filter(|e| e.accepted() && e.ended_ms >= week_ago)
         .count();
     writeln!(out, "\ntasks accepted in the last 7 days: {recent}")?;
+    Ok(())
+}
+
+/// Every job recorded for the project containing `dir`.
+fn all_jobs(dir: &Path) -> Result<Vec<pitcrew_core::Job>> {
+    let db = Repo::discover(dir)?.root().join(".pitcrew/pitcrew.db");
+    if !db.exists() {
+        return Ok(Vec::new());
+    }
+    Ok(Store::open(&db)?.list(&JobFilter::default())?)
+}
+
+/// Lists the changes waiting for approval.
+pub fn inbox(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let jobs = all_jobs(dir)?;
+    let waiting = inbox::waiting(&jobs);
+    if waiting.is_empty() {
+        writeln!(out, "nothing is waiting for you")?;
+        return Ok(());
+    }
+    for job in waiting {
+        writeln!(out, "{}  {}  ({})", job.id, job.card_id, job.cli)?;
+    }
+    writeln!(
+        out,
+        "\nsee a change: git diff HEAD...pitcrew/<card>-<attempt>"
+    )?;
+    writeln!(out, "merge one:    pitcrew apply <job>")?;
+    Ok(())
+}
+
+/// Merges one job's change.
+pub fn apply(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
+    let id = Ulid::from_string(job).with_context(|| format!("`{job}` is not a job id"))?;
+    let (repo, loaded) = open(dir)?;
+    JobManager::open(repo, loaded.config, Vec::new())?.apply(id)?;
+    writeln!(out, "merged")?;
+    Ok(())
+}
+
+/// What happened in the last `hours`, and what needs a person.
+pub fn digest(dir: &Path, hours: u64, out: &mut impl Write) -> Result<()> {
+    let now = now_ms();
+    let since = now.saturating_sub(hours.saturating_mul(3_600_000));
+    write!(out, "{}", inbox::digest(&all_jobs(dir)?, since, now))?;
     Ok(())
 }
 

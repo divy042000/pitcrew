@@ -10,6 +10,7 @@ says why.
 | `card_create` | a task card (see `pitcrew schema card`) | the card id |
 | `delegate` | `card_id`, `cli`, optional `model` | a `job_id`, at once |
 | `job_wait` | `job_id`, optional `timeout_s` (at most 50) | the job's status |
+| `inbox_list` | none | jobs waiting for approval |
 | `job_result` | `job_id` | summary, diff size, acceptance results, usage |
 | `job_diff` | `job_id`, optional `path` and `page` | the unified diff, one page at a time |
 | `job_cancel` | `job_id` | confirmation |

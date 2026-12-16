@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use ulid::Ulid;
 
+use crate::inbox;
 use crate::jobs::{JobError, JobManager};
 
 /// Longest one `job_wait` call blocks, so that hubs don't time the call out.
@@ -171,6 +172,16 @@ impl HubServer {
                 .and_then(|id| self.jobs.cancel(id))
                 .map(|()| "cancel requested"),
         )
+    }
+
+    #[tool(description = "List the jobs whose change is waiting for approval.")]
+    async fn inbox_list(&self) -> Reply {
+        reply(self.jobs.list(&JobFilter::default()).map(|jobs| {
+            inbox::waiting(&jobs)
+                .into_iter()
+                .map(|j| json!({"job_id": j.id, "card_id": j.card_id, "cli": j.cli}))
+                .collect::<Vec<_>>()
+        }))
     }
 
     #[tool(description = "List jobs, oldest first.")]
