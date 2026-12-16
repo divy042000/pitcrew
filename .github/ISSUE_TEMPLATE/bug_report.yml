@@ -1,0 +1,23 @@
+name: Bug report
+description: Something doesn't work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected and the exact command you ran.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pitcrew doctor`
+      description: Remove anything private first.
+      render: text
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+    validations:
+      required: true

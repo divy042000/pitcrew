@@ -1,0 +1,17 @@
+name: New CLI support
+description: Ask pitcrew to support another AI coding CLI
+labels: [new-cli]
+body:
+  - type: input
+    id: cli
+    attributes:
+      label: CLI name and link
+    validations:
+      required: true
+  - type: textarea
+    id: headless
+    attributes:
+      label: How is it run without the interactive screen?
+      description: Link the documented headless mode, its output format and its terms on scripted use.
+    validations:
+      required: true

@@ -17,7 +17,7 @@ logged.**
 | **How it connects** | Runs as an MCP (Model Context Protocol) server |
 | **Written in** | Rust, shipped as a single binary |
 | **Runs on** | The developer's own computer: Windows, Linux and macOS |
-| **Licence** | MIT OR Apache-2.0 (planned) |
+| **Licence** | MIT OR Apache-2.0 |
 | **Status** | Design stage, no release yet |
 | **Repository** | https://github.com/divy042000/pitcrew |
 
@@ -215,8 +215,8 @@ pitcrew is early. Ideas, use cases and feedback are welcome as
 
 ## What licence does pitcrew use?
 
-pitcrew is planned to be dual-licensed under MIT OR Apache-2.0, as is common for Rust
-projects. The licence files will be added with the first code commit.
+pitcrew is dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), as is common for Rust
+projects. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 
 ---
 

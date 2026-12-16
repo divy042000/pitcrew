@@ -7,7 +7,7 @@ Key facts:
 - pitcrew never reads, stores or forwards any CLI's login or credentials. It only starts the official CLIs the developer has installed and signed in to.
 - pitcrew is for personal use on the subscription owner's computer. It is not a way to share subscriptions.
 - Claude Code as a background worker is opt-in and off by default, pending a vendor-terms check.
-- Planned licence: MIT OR Apache-2.0.
+- Licence: MIT OR Apache-2.0.
 
 ## Docs
 
