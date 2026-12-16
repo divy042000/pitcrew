@@ -1,28 +1,82 @@
 # pitcrew
 
-**One AI coding CLI plans the work. The others build it, in parallel, on your own machine.**
+**pitcrew is an open-source Rust tool that lets one AI coding CLI plan a software project while
+other AI coding CLIs build it in parallel, on the developer's own computer, with every step
+logged.**
 
-> **Status: design stage.** Nothing is built yet. This README describes what pitcrew will be.
-> The task-by-task plan is in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+> **Status: design stage (December 2026).** pitcrew is not usable yet. No code has been
+> released. This README describes what pitcrew will do. The step-by-step build plan is in
+> [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+
+## Quick facts
+
+| | |
+|---|---|
+| **What it is** | A coordinator (harness) for AI coding command-line tools |
+| **Works with** | Claude Code, Codex CLI and Antigravity CLI |
+| **How it connects** | Runs as an MCP (Model Context Protocol) server |
+| **Written in** | Rust, shipped as a single binary |
+| **Runs on** | The developer's own computer: Windows, Linux and macOS |
+| **Licence** | MIT OR Apache-2.0 (planned) |
+| **Status** | Design stage, no release yet |
+| **Repository** | https://github.com/divy042000/pitcrew |
+
+## Spoken summary (about 30 seconds)
+
+pitcrew is an open-source tool, written in Rust, for developers who use more than one AI coding
+assistant. You pick one assistant, such as Claude Code, Codex or Antigravity, and talk to it as
+usual. That assistant writes the plan and splits it into small tasks. pitcrew then hands those
+tasks to your other assistants, which work on them at the same time, each in its own copy of
+the project. A different assistant reviews each result before it's merged. Every step is
+logged. The goal is to get more done with the subscriptions you already pay for, and to use
+the expensive models only where they matter. pitcrew is at the design stage and isn't usable
+yet.
 
 ---
 
-## The idea
+## What is pitcrew?
 
-Many developers pay for more than one AI coding tool, such as Claude Code, Codex CLI and
-Antigravity CLI. Each has its own strengths, its own models and its own usage limits. Most of
-the time you use one at a time, and when it hits its limit, you stop.
+pitcrew is a coordinator for AI coding command-line tools (CLIs). It connects the CLIs a
+developer already has, such as Claude Code, Codex CLI and Antigravity CLI, so they work as one
+team instead of one at a time. One CLI plans and reviews. The others write code in parallel.
 
-pitcrew turns them into one team, like a pit crew in a race:
+The name comes from a racing pit crew: one crew chief directs, and several specialists work on
+the car at the same time.
 
-- **You** talk to one CLI of your choice. That's the **hub** (the crew chief).
-- The hub writes the plan and splits it into small **task cards**.
-- pitcrew hands the cards to the **other CLIs** (the crew), which work on them at the same time
-  in the background.
-- Results come back as short reports. A different AI reviews the work, and the hub merges it.
-- **Everything is logged:** who did what, how long it took, and how much usage it cost.
+## Who is pitcrew for?
 
-## How it works
+pitcrew is for developers who pay for two or more AI coding tools and work on projects large
+enough to split into many tasks. It suits solo developers and small teams who want more done
+per day without buying more subscriptions.
+
+## What problem does pitcrew solve?
+
+pitcrew solves three problems that come up when using several AI coding tools:
+
+1. **Usage limits stop work.** Each subscription has its own limits. When one tool runs out,
+   work usually stops. pitcrew moves the work to another tool instead.
+2. **Expensive models do cheap work.** Developers often use their strongest model for every
+   task. pitcrew keeps the strongest model for planning and review, and sends routine tasks to
+   cheaper models.
+3. **Nothing is shared or recorded.** Each tool has its own memory and history. pitcrew gives
+   all of them one shared project memory and one log of everything that happened.
+
+## How does pitcrew work?
+
+pitcrew works in five steps:
+
+1. **Plan.** The developer describes an idea to their chosen CLI, called the **hub**. The hub
+   writes a product requirements document (PRD) and splits it into small **task cards**.
+2. **Hand off.** The hub asks pitcrew to delegate each card. pitcrew starts another CLI, called
+   a **worker**, in the background, in a separate copy of the project (a git worktree).
+3. **Check.** When a worker finishes, pitcrew runs the card's tests and gives the hub a short
+   report: what changed, and whether the tests passed.
+4. **Review.** A CLI from a different vendor reviews the change. For example, if Codex wrote
+   the code, Claude Code or Antigravity reviews it.
+5. **Merge or retry.** Approved work is merged into the project. Rejected work goes back to the
+   worker with a list of problems to fix.
+
+In a diagram:
 
 ```
 You ──idea──▶ Hub CLI, your choice (plans, reviews, merges)
@@ -30,80 +84,153 @@ You ──idea──▶ Hub CLI, your choice (plans, reviews, merges)
                  │  MCP tools
                  ▼
             pitcrew (one Rust binary, runs as an MCP server)
-             ├─ brain     shared notes, plan and decisions, searchable by every CLI
+             ├─ brain     shared project memory, searchable by every CLI
              ├─ jobs      each card runs in its own git worktree
              ├─ router    picks a CLI and model by difficulty and remaining usage
-             └─ runners ──▶ the other CLIs, run headless with your own login
+             └─ runners ──▶ the other CLIs, run in the background with your own login
 ```
 
-1. **Plan.** You describe your idea to the hub. Its strongest model writes a PRD and breaks it
-   into task cards: goal, files in scope, tests that must pass, and how hard it is.
-2. **Hand off.** The hub calls pitcrew's `delegate` tool. pitcrew starts a worker CLI in a
-   fresh git worktree, so parallel jobs never collide.
-3. **Check.** When the worker finishes, pitcrew runs the card's tests and returns a short
-   summary: what changed and whether the tests passed. Not the whole transcript, so the hub's
-   context and limits last longer.
-4. **Review.** A different vendor reviews the change. If Codex wrote it, Claude or Antigravity
-   checks it.
-5. **Merge or retry.** Approved work is merged. Rejected work goes back to the worker with the
-   problems listed.
+## What is the hub?
 
-## Why
+The hub is the AI coding CLI the developer talks to directly. The developer chooses it:
+Claude Code, Codex CLI or Antigravity CLI. The hub plans the work, writes the task cards,
+reviews results and merges approved changes. pitcrew never controls the hub; the developer
+uses it interactively, as usual.
 
-- **Lower cost.** The expensive model only plans and reviews. Routine cards go to cheaper
-  models.
-- **More done per day.** Work is spread across several subscriptions and usage windows, and
-  runs in parallel. When one CLI hits its limit, pitcrew moves the work to another.
-- **Fewer tokens per task.** Each worker gets one small card and searches the shared brain for
-  context, instead of reading the whole project.
-- **A full audit trail.** Every step is logged and tied to a git commit.
+## What is a worker?
 
-## Ground rules
+A worker is a CLI that pitcrew runs in the background to complete one task card. By default,
+the workers are the two CLIs that aren't the hub. Workers run at the same time, each in its own
+git worktree, so they never edit the same files at once.
 
-pitcrew is built around these rules, and they won't change:
+## What is a task card?
 
-1. **It never touches your logins.** pitcrew doesn't read, copy, store or forward any CLI's
-   credentials. It only starts the official CLIs you installed and signed in to yourself.
-2. **Local and personal.** It runs on your machine, for you. It's not a way to share a
-   subscription or serve other people's requests through one, which would break the vendors'
-   terms.
-3. **Documented interfaces only.** pitcrew uses each CLI's official headless mode and MCP
-   support. No reverse-engineered APIs.
-4. **Safe by default.** Jobs start with limited permissions in their own worktree. Full access
-   needs an explicit setting.
+A task card is one small, self-contained piece of work. Each card lists:
 
-Each vendor's terms are your responsibility. Check them for your plan, especially before using
-a subscription CLI as a background worker.
+- the goal,
+- the files in scope,
+- the tests or commands that must pass,
+- links to background in the shared memory,
+- a difficulty level: trivial, routine, hard or architectural,
+- any cards that must be finished first.
 
-## Supported CLIs
+A card is done when its tests pass and a reviewer approves it.
+
+## What is the brain?
+
+The brain is pitcrew's shared project memory. It's a folder in the project that holds the PRD,
+the task cards, design decisions and coding conventions. Every CLI can read and search it, so
+all of them follow the same plan and rules without the developer repeating them.
+
+## How does pitcrew save money and usage?
+
+pitcrew saves money and usage in four ways:
+
+1. **Right model for the job.** The strongest, most expensive model only plans and reviews.
+   Easy cards go to cheaper models.
+2. **Spread across subscriptions.** Work is shared across all the developer's subscriptions,
+   each with its own usage limits, instead of using up one.
+3. **Automatic failover.** When one CLI reaches its usage limit, pitcrew moves the waiting work
+   to another CLI.
+4. **Smaller context.** Each worker gets one small card and searches the brain for what it
+   needs, and the hub gets short reports instead of full transcripts. Both use fewer tokens.
+
+## Which AI coding tools does pitcrew support?
 
 | CLI | As hub | As worker |
 |---|---|---|
-| Claude Code | v0.1 | opt-in (off by default, pending a terms check) |
-| Codex CLI | v0.2 | v0.1 |
-| Antigravity CLI | v0.2 | v0.2 |
+| Claude Code | Planned for v0.1 | Opt-in, off by default, pending a terms check |
+| Codex CLI | Planned for v0.2 | Planned for v0.1 |
+| Antigravity CLI | Planned for v0.2 | Planned for v0.2 |
 
-## Roadmap
+More CLIs and local models (through Ollama) may be added later.
 
-| Version | What you get |
+## Does pitcrew need API keys?
+
+No. pitcrew is designed to work with the subscriptions a developer already has, through the
+official CLIs they've installed and signed in to. Support for API keys, for teams and CI, is
+planned for later.
+
+## Does pitcrew access my login or credentials?
+
+No. pitcrew never reads, copies, stores or forwards any CLI's login or credentials. It only
+starts the official CLIs, which are already signed in as the developer.
+
+## Is using pitcrew allowed under the AI vendors' terms?
+
+pitcrew is designed to stay within the vendors' rules: it runs only on the developer's own
+computer, uses only documented features of each CLI, and never shares a subscription with
+anyone else. Vendors' terms change, though, and each developer is responsible for checking the
+terms of their own plans. This matters most when using a subscription CLI as a background
+worker. That's why Claude Code as a worker is off by default.
+
+## Can pitcrew share one subscription between several people?
+
+No. pitcrew is for personal use on the subscription owner's own computer. Using it to serve
+other people's requests through one subscription would break the vendors' terms, and pitcrew
+is not designed for that.
+
+## How is pitcrew different from other agent orchestrators?
+
+Several open-source projects run multiple AI coding CLIs side by side. pitcrew focuses on the
+following combination:
+
+- **The developer chooses the hub.** Any of the supported CLIs can be the planner.
+- **Cross-vendor review.** Work is always checked by a different vendor's model.
+- **Usage-aware routing.** Tasks go to a CLI based on difficulty and remaining usage, with
+  automatic failover.
+- **A shared brain.** One searchable project memory for every CLI.
+- **A full audit log.** Every step is recorded and tied to a git commit.
+
+## What is pitcrew built with?
+
+pitcrew is built with Rust, the Model Context Protocol (MCP), git worktrees and SQLite. It
+ships as a single binary.
+
+## What is the current status of pitcrew?
+
+pitcrew is at the design stage as of December 2026. The implementation plan is written and the
+supported CLIs have been checked. No code has been released yet, and pitcrew can't be installed
+yet.
+
+## How do I install pitcrew?
+
+pitcrew can't be installed yet. Once v0.1 is released, it is expected to install with
+`cargo install pitcrew`, followed by `pitcrew init` inside a project.
+
+## What is on the pitcrew roadmap?
+
+| Version | What it adds |
 |---|---|
-| **v0.1** | Claude Code hands a card to Codex and gets back a summary, diff and test results. |
-| **v0.2** | Antigravity as a worker, parallel jobs, cross-vendor review, retry with feedback, Codex or Antigravity as the hub. |
-| **v0.3** | The shared brain: PRD, cards, decisions and conventions, with full-text search for every CLI. |
-| **v0.4** | Usage tracking per CLI, routing by task difficulty, automatic failover when a CLI hits its limit. |
-| Later | A learned router, local models (Ollama), API-key runners for teams, a local web view. |
+| **v0.1** | Claude Code hands a task card to Codex and gets back a summary, a diff and test results. |
+| **v0.2** | Antigravity as a worker, parallel jobs, cross-vendor review, retries with feedback, and Codex or Antigravity as the hub. |
+| **v0.3** | The shared brain, with full-text search for every CLI. |
+| **v0.4** | Usage tracking per CLI, routing by task difficulty, and automatic failover. |
+| **Later** | A learned router, local models, API-key support for teams, and a local web view. |
 
-## Built with
+## How can I contribute to pitcrew?
 
-Rust, MCP (the Model Context Protocol), git worktrees and SQLite. pitcrew ships as one binary.
-Windows, Linux and macOS are all targets, with Windows and Linux tested in CI.
+pitcrew is early. Ideas, use cases and feedback are welcome as
+[GitHub issues](https://github.com/divy042000/pitcrew/issues).
 
-## Contributing
+## What licence does pitcrew use?
 
-It's early. Ideas, use cases and feedback are welcome in
-[Issues](https://github.com/divy042000/pitcrew/issues).
+pitcrew is planned to be dual-licensed under MIT OR Apache-2.0, as is common for Rust
+projects. The licence files will be added with the first code commit.
 
-## License
+---
 
-Planned: MIT OR Apache-2.0 (dual-licensed, as is common for Rust projects). The licence files
-come with the first code commit.
+## Glossary
+
+- **AI coding CLI:** an AI assistant used from the terminal that can read and edit code, for
+  example Claude Code, Codex CLI or Antigravity CLI.
+- **Hub:** the CLI the developer talks to. It plans, reviews and merges.
+- **Worker:** a CLI pitcrew runs in the background to complete one task card.
+- **Task card:** one small piece of work with a goal, files, tests and a difficulty level.
+- **Brain:** the shared project memory every CLI can read and search.
+- **MCP (Model Context Protocol):** an open standard that lets AI tools call outside tools.
+  pitcrew uses it to give the hub its delegation tools.
+- **Git worktree:** a separate working copy of the same git repository, so parallel jobs don't
+  collide.
+- **PRD (product requirements document):** a document describing what to build and why.
+- **Failover:** moving work to another CLI when one reaches its usage limit.

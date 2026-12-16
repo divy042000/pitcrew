@@ -1,0 +1,19 @@
+# pitcrew
+
+> pitcrew is an open-source Rust tool that lets one AI coding CLI (the hub: Claude Code, Codex CLI or Antigravity CLI, chosen by the developer) plan a software project while the other CLIs build it in parallel as background workers, on the developer's own computer, with every step logged. It runs as an MCP server, gives every CLI a shared project memory, has a different vendor review each change, and routes tasks by difficulty and remaining subscription usage. Status: design stage (December 2026); not usable yet.
+
+Key facts:
+
+- pitcrew never reads, stores or forwards any CLI's login or credentials. It only starts the official CLIs the developer has installed and signed in to.
+- pitcrew is for personal use on the subscription owner's computer. It is not a way to share subscriptions.
+- Claude Code as a background worker is opt-in and off by default, pending a vendor-terms check.
+- Planned licence: MIT OR Apache-2.0.
+
+## Docs
+
+- [README](https://github.com/divy042000/pitcrew/blob/main/README.md): what pitcrew is, how it works, FAQ, roadmap and glossary
+- [Implementation plan](https://github.com/divy042000/pitcrew/blob/main/docs/IMPLEMENTATION_PLAN.md): architecture, MCP tools, task-card schema, CLI flag mapping and task-by-task build order
+
+## Optional
+
+- [Issues](https://github.com/divy042000/pitcrew/issues): ideas, use cases and feedback
