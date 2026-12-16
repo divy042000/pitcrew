@@ -18,7 +18,7 @@ use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
 use crate::inbox;
-use crate::jobs::JobManager;
+use crate::jobs::{Approver, JobManager};
 use crate::mcp::HubServer;
 
 /// The config file name, at the top of the repository.
@@ -321,6 +321,9 @@ pub fn inbox(dir: &Path, out: &mut impl Write) -> Result<()> {
     }
     for job in waiting {
         writeln!(out, "{}  {}  ({})", job.id, job.card_id, job.cli)?;
+        if !job.risk_reasons.is_empty() {
+            writeln!(out, "    check: {}", job.risk_reasons.join("; "))?;
+        }
     }
     writeln!(
         out,
@@ -334,7 +337,7 @@ pub fn inbox(dir: &Path, out: &mut impl Write) -> Result<()> {
 pub fn apply(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
     let id = Ulid::from_string(job).with_context(|| format!("`{job}` is not a job id"))?;
     let (repo, loaded) = open(dir)?;
-    JobManager::open(repo, loaded.config, Vec::new())?.apply(id)?;
+    JobManager::open(repo, loaded.config, Vec::new())?.apply(id, Approver::Founder)?;
     writeln!(out, "merged")?;
     Ok(())
 }

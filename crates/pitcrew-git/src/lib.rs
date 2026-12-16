@@ -166,6 +166,24 @@ impl Repo {
         Ok(stat)
     }
 
+    /// The files the committed change touches, and whether each is removed. A
+    /// rename counts as removing the old name.
+    pub fn changes(&self, wt: &Worktree) -> Result<Vec<(String, bool)>, GitError> {
+        let out = git!(
+            &wt.path,
+            "diff",
+            "--name-status",
+            "--no-renames",
+            wt.base,
+            "HEAD"
+        )?;
+        Ok(out
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(status, path)| (path.to_string(), status == "D"))
+            .collect())
+    }
+
     /// The committed change as a unified diff, optionally for one path.
     pub fn diff(&self, wt: &Worktree, path: Option<&str>) -> Result<String, GitError> {
         match path {

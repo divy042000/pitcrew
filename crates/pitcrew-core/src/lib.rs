@@ -7,6 +7,7 @@ pub mod config;
 pub mod event;
 pub mod job;
 pub mod ledger;
+pub mod risk;
 pub mod verify;
 
 pub use card::{Acceptance, CardError, Difficulty, Risk, Target, TaskCard};

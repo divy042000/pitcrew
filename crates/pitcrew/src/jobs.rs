@@ -7,9 +7,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pitcrew_core::risk::{Change, classify};
 use pitcrew_core::verify;
 use pitcrew_core::{
-    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, TaskCard, Usage,
+    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Risk, TaskCard, Usage,
 };
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
 use pitcrew_runners::probe::find_program;
@@ -140,6 +141,15 @@ async fn run_command(
     })
 }
 
+/// Who is asking to merge a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approver {
+    /// The hub CLI, through its tools.
+    Hub,
+    /// A person, at the command line.
+    Founder,
+}
+
 /// What the hub is told about a job. Never the full transcript.
 #[derive(Debug, Clone, Serialize)]
 pub struct JobResult {
@@ -165,6 +175,10 @@ pub struct JobResult {
     pub usage: Usage,
     /// When a paused job will continue.
     pub resume_at_ms: Option<u64>,
+    /// How risky the change is; `high` needs the founder to merge it.
+    pub risk: Option<Risk>,
+    /// Why it was rated above low.
+    pub risk_reasons: Vec<String>,
     /// Where the change is.
     pub worktree: Option<PathBuf>,
 }
@@ -681,6 +695,15 @@ impl JobManager {
 
         self.repo
             .commit_all(worktree, &format!("pitcrew: {} ({})", card.title, card.id))?;
+        // Rated before any command runs, from what the worker changed.
+        let changes: Vec<Change> = self
+            .repo
+            .changes(worktree)?
+            .into_iter()
+            .map(|(path, deleted)| Change { path, deleted })
+            .collect();
+        let (rated, reasons) = classify(&changes, &self.config.charter.protected);
+        let rated = rated.max(card.risk);
         let results = self.accept(card, &worktree.path, cancelled.clone()).await?;
         for result in &results {
             self.note(
@@ -702,6 +725,8 @@ impl JobManager {
         )?;
         self.finish(job.id, |j| {
             j.status = status;
+            j.risk = Some(rated);
+            j.risk_reasons = reasons;
             j.session_id = outcome.session_id;
             j.usage = outcome.usage;
             j.summary = outcome.final_text.map(|t| clip(&t, SUMMARY_CHARS));
@@ -843,6 +868,8 @@ impl JobManager {
             acceptance,
             usage: job.usage,
             resume_at_ms: job.resume_at_ms,
+            risk: job.risk,
+            risk_reasons: job.risk_reasons,
             worktree: job.worktree,
         })
     }
@@ -916,13 +943,20 @@ impl JobManager {
     }
 
     /// Merges a successful job into the user's branch and removes its worktree.
-    /// Calling this is the hub's approval.
-    pub fn apply(&self, id: Ulid) -> Result<(), JobError> {
+    /// Calling this is the approval. A high-risk change needs the founder.
+    pub fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
         let job = self.store.get(id)?;
         if !matches!(job.status, JobStatus::Succeeded | JobStatus::Approved) {
             return Err(JobError::State(format!(
                 "only a successful job can be applied; this one is {}",
                 job.status.as_str()
+            )));
+        }
+        if approver != Approver::Founder && job.risk == Some(Risk::High) {
+            return Err(JobError::State(format!(
+                "this change is high risk ({}); the founder has to merge it with \
+                 `pitcrew apply {id}`",
+                job.risk_reasons.join("; ")
             )));
         }
         let wt = self

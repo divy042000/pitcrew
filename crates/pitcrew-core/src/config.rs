@@ -145,6 +145,14 @@ pub struct Verify {
     pub lint: Option<String>,
 }
 
+/// What only a person may change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Charter {
+    /// Files and folders whose changes always need you, such as `"docs/legal"`.
+    #[serde(default)]
+    pub protected: Vec<String>,
+}
+
 /// Log settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Logs {
@@ -177,6 +185,9 @@ pub struct Config {
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,
+    /// What only a person may change.
+    #[serde(default)]
+    pub charter: Charter,
 }
 
 fn default_version() -> u32 {
@@ -197,6 +208,7 @@ impl Default for Config {
             routing: Routing::default(),
             logs: Logs::default(),
             verify: Verify::default(),
+            charter: Charter::default(),
         }
     }
 }

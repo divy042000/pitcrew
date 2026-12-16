@@ -15,7 +15,7 @@ use serde_json::json;
 use ulid::Ulid;
 
 use crate::inbox;
-use crate::jobs::{JobError, JobManager};
+use crate::jobs::{Approver, JobError, JobManager};
 
 /// Longest one `job_wait` call blocks, so that hubs don't time the call out.
 const MAX_WAIT_S: u64 = 50;
@@ -198,12 +198,12 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Review the diff first. Merges a successful job into the current branch; conflicts are reported and nothing changes."
+        description = "Review the diff first. Merges a successful job into the current branch; conflicts are reported and nothing changes. A high-risk change is refused: tell the founder to merge it, and do not run that command yourself."
     )]
     async fn job_apply(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
         reply(
             job_id(&a.job_id)
-                .and_then(|id| self.jobs.apply(id))
+                .and_then(|id| self.jobs.apply(id, Approver::Hub))
                 .map(|()| "merged"),
         )
     }

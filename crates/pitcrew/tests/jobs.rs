@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use common::{card, project, slow, writer};
 use pitcrew::inbox;
-use pitcrew::jobs::{JobError, JobManager};
+use pitcrew::jobs::{Approver, JobError, JobManager};
 use pitcrew::map::ExplorationMap;
 use pitcrew_core::ledger::summarize;
-use pitcrew_core::{Event, Job, JobStatus, Usage};
+use pitcrew_core::{Event, Job, JobStatus, Risk, Usage};
 use pitcrew_runners::FakeRunner;
 use pitcrew_store::{JobFilter, Store};
 use ulid::Ulid;
@@ -45,7 +45,7 @@ async fn card_to_merged_change() {
     let all = jobs.list(&JobFilter::default()).unwrap();
     assert_eq!(inbox::waiting(&all).len(), 1);
     assert!(inbox::digest(&all, 0, 0).starts_with("waiting for approval: 1"));
-    jobs.apply(id).unwrap();
+    jobs.apply(id, Approver::Hub).unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("out.txt")).unwrap(),
         "hello\n"
@@ -67,7 +67,10 @@ async fn a_failing_command_fails_the_job_and_shows_its_output() {
         "{}",
         result.acceptance[0].tail
     );
-    assert!(matches!(jobs.apply(id), Err(JobError::State(_))));
+    assert!(matches!(
+        jobs.apply(id, Approver::Hub),
+        Err(JobError::State(_))
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -171,7 +174,7 @@ async fn every_attempt_is_recorded_in_the_ledger() {
     );
     let second = jobs.delegate("C-1", "codex", None).unwrap().id;
     jobs.wait(second, WAIT).await.unwrap();
-    jobs.apply(second).unwrap();
+    jobs.apply(second, Approver::Hub).unwrap();
 
     let entries = Store::open(&dir.path().join(".pitcrew/pitcrew.db"))
         .unwrap()
@@ -299,4 +302,23 @@ async fn a_failing_formatter_stops_the_checks() {
     assert_eq!(jobs.wait(id, WAIT).await.unwrap().status, JobStatus::Failed);
     let checks = jobs.result(id).unwrap().acceptance;
     assert_eq!(checks.len(), 1, "{checks:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_high_risk_change_needs_the_founder() {
+    let mut fake = writer("codex");
+    fake.writes
+        .push(("Cargo.toml".into(), "[package]\n".into()));
+    let (dir, jobs) = project("", vec![fake]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+    let result = jobs.result(id).unwrap();
+    assert_eq!(result.risk, Some(Risk::High), "{:?}", result.risk_reasons);
+
+    let refused = jobs.apply(id, Approver::Hub).unwrap_err().to_string();
+    assert!(refused.contains("Cargo.toml"), "{refused}");
+    assert!(!dir.path().join("out.txt").exists());
+    jobs.apply(id, Approver::Founder).unwrap();
+    assert!(dir.path().join("out.txt").exists());
 }

@@ -17,6 +17,17 @@ saves the work so far on the job's branch, waits for the reset (an hour, if the 
 when), and continues in the same session. Other jobs for that worker wait too; other workers carry
 on. Waiting happens inside `pitcrew mcp`; if it stops, the next one picks paused jobs up.
 
+## Risk
+
+pitcrew rates each finished change from the files it touched. Deleting files, or touching
+dependencies, CI, build settings, migrations, `pitcrew.toml`, paths that look security or money
+related, or anything in `[charter] protected`, is **high** risk: the hub's `job_apply` refuses it
+and you merge it with `pitcrew apply <job>`. A change spread over several folders or more than ten
+files is medium.
+
+This guards the hub's tools. A hub that can run shell commands could also run `pitcrew apply`, so
+keep your hub's own permission prompts on.
+
 ## Ledger
 
 pitcrew records every attempt on your machine: the worker, model, card difficulty and risk, how it

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ulid::Ulid;
 
+use crate::card::Risk;
 use crate::event::{ErrorCode, Usage};
 
 /// Where a job is in its life.
@@ -111,6 +112,12 @@ pub struct Job {
     /// Times a usage limit has paused it.
     #[serde(default)]
     pub pauses: u32,
+    /// How risky the finished change is.
+    #[serde(default)]
+    pub risk: Option<Risk>,
+    /// Why it was rated above low.
+    #[serde(default)]
+    pub risk_reasons: Vec<String>,
 }
 
 impl Job {
@@ -135,6 +142,8 @@ impl Job {
             summary: None,
             resume_at_ms: None,
             pauses: 0,
+            risk: None,
+            risk_reasons: Vec::new(),
         }
     }
 
