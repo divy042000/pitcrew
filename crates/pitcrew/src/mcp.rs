@@ -113,7 +113,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Save a task card in the project brain. Keep cards small and give real acceptance commands; pitcrew runs them on this machine."
+        description = "Save a task card in the project brain. Keep cards small and give real acceptance commands; pitcrew runs them on this machine, without a shell, and only if `[verify] allow` in pitcrew.toml lists how they start."
     )]
     async fn card_create(&self, Parameters(card): Parameters<TaskCard>) -> Reply {
         reply(

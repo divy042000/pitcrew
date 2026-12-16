@@ -17,8 +17,24 @@ enabled = false           # Claude Code as a worker is opt-in
 [permissions]
 default = "edit"          # read_only or edit
 
+[verify]
+# Commands pitcrew may run to check a worker's change, by how they start.
+allow = ["cargo test", "cargo clippy"]
+
 [logs]
 redact = false            # true: keep lengths, not prompt or output text
 ```
+
+## Allowed commands
+
+A task card lists commands that must pass. pitcrew runs one only if it starts, word for word,
+with an entry in `verify.allow`. `"cargo test"` allows `cargo test -p core`, but not `cargo build`.
+
+- Commands run without a shell, so pipes, `&&`, redirects and variables are refused.
+- A bare program name is looked up on PATH, never in the worktree.
+- An empty list allows nothing. `pitcrew init` fills it in for Cargo, npm, Python and Go projects.
+
+The list limits what a card can ask for. It is not a sandbox: see
+[Vendor terms and safety](terms-and-safety.md).
 
 The `[routing]` section is read but not used until automatic routing is built.

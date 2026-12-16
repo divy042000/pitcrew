@@ -131,6 +131,14 @@ impl Default for Routing {
     }
 }
 
+/// What pitcrew may run to check a worker's change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Verify {
+    /// How allowed commands start, for example `"cargo test"`. Empty allows none.
+    #[serde(default)]
+    pub allow: Vec<String>,
+}
+
 /// Log settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Logs {
@@ -160,6 +168,9 @@ pub struct Config {
     /// Log settings.
     #[serde(default)]
     pub logs: Logs,
+    /// Commands pitcrew may run.
+    #[serde(default)]
+    pub verify: Verify,
 }
 
 fn default_version() -> u32 {
@@ -179,6 +190,7 @@ impl Default for Config {
             permissions: Permissions::default(),
             routing: Routing::default(),
             logs: Logs::default(),
+            verify: Verify::default(),
         }
     }
 }
@@ -286,6 +298,11 @@ impl Config {
                 ));
             }
         }
+        for entry in &self.verify.allow {
+            if let Err(e) = crate::verify::words(entry) {
+                return invalid(format!("verify.allow: {e}"));
+            }
+        }
         for (key, list) in &self.routing.difficulty {
             if !["trivial", "routine", "hard", "architectural"].contains(&key.as_str()) {
                 return invalid(format!("routing.difficulty.{key} is not a difficulty"));
@@ -366,6 +383,7 @@ mod tests {
         insta::assert_snapshot!(error("[runners.codex]\nmax_parallel = 0"));
         insta::assert_snapshot!(error("[runners.mine]\nenabled = true"));
         insta::assert_snapshot!(error("[routing.difficulty]\nroutine = [\"nobody\"]"));
+        insta::assert_snapshot!(error("[verify]\nallow = [\"cargo test && ls\"]"));
         assert!(error("hub = ").contains("line 1"));
     }
 }

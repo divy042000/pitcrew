@@ -107,3 +107,22 @@ fn outside_a_repository_the_error_says_what_to_do() {
     assert!(!out.status.success());
     assert!(text(&out).contains("git init"), "{}", text(&out));
 }
+
+#[test]
+fn init_allows_the_commands_that_fit_the_project() {
+    let dir = repo();
+    fs::write(dir.path().join("Cargo.toml"), "").unwrap();
+    let out = run(dir.path(), &["init"]);
+    assert!(out.status.success(), "{}", text(&out));
+    insta::assert_snapshot!(fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap());
+    assert!(text(&run(dir.path(), &["config", "check"])).contains("is valid"));
+
+    let plain = repo();
+    let out = run(plain.path(), &["init"]);
+    assert!(
+        text(&out).contains("no test commands are allowed yet"),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&run(plain.path(), &["config", "check"])).contains("is valid"));
+}

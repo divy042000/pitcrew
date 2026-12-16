@@ -7,8 +7,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use pitcrew_core::verify;
 use pitcrew_core::{Config, ErrorCode, Event, Job, JobStatus, Permission, TaskCard, Usage};
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
+use pitcrew_runners::probe::find_program;
 use pitcrew_runners::process::{self, End, Spec};
 use pitcrew_runners::{Outcome, RunRequest, Runner};
 use pitcrew_store::{JobFilter, LogError, Record, RunLog, Store, StoreError, now_ms};
@@ -147,9 +149,24 @@ impl JobManager {
         Ok(self.brain().join("cards").join(format!("{id}.json")))
     }
 
+    /// Refuses a card asking for a command the configuration doesn't allow.
+    fn allowed(&self, card: &TaskCard) -> Result<(), JobError> {
+        for command in card
+            .acceptance
+            .commands
+            .iter()
+            .filter(|c| !c.trim().is_empty())
+        {
+            verify::check(command, &self.config.verify.allow)
+                .map_err(|e| JobError::Card(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// Validates a card and saves it in the brain.
     pub fn create_card(&self, card: &TaskCard) -> Result<(), JobError> {
         card.validate().map_err(|e| JobError::Card(e.to_string()))?;
+        self.allowed(card)?;
         let json = serde_json::to_string_pretty(card).map_err(StoreError::Json)?;
         fs::write(self.card_path(&card.id)?, json)?;
         Ok(())
@@ -179,6 +196,8 @@ impl JobManager {
         model: Option<String>,
     ) -> Result<Job, JobError> {
         let card = self.card(card_id)?;
+        // Checked again because the card file may have been edited by hand.
+        self.allowed(&card)?;
         if cli == self.config.hub {
             return Err(JobError::Runner(format!(
                 "`{cli}` is the hub, so it can't also be a worker"
@@ -439,14 +458,30 @@ impl JobManager {
             .iter()
             .filter(|c| !c.trim().is_empty())
         {
+            let refused = |why: String| CommandResult {
+                cmd: command.clone(),
+                exit: None,
+                tail: why,
+            };
+            let mut words = match verify::check(command, &self.config.verify.allow) {
+                Ok(words) => words.into_iter(),
+                Err(e) => {
+                    results.push(refused(e.to_string()));
+                    continue;
+                }
+            };
+            let name = words.next().unwrap_or_default();
+            let Some(program) = find_program(&name, worktree) else {
+                results.push(refused(format!("`{name}` was not found on PATH")));
+                continue;
+            };
             let spec = Spec {
-                program: PathBuf::new(),
-                args: Vec::new(),
+                program,
+                args: words.map(Into::into).collect(),
                 cwd: worktree.to_path_buf(),
                 stdin: None,
                 timeout: COMMAND_TIMEOUT,
                 keep_env: Vec::new(),
-                shell: Some(command.clone()),
             };
             let mut lines: Vec<String> = Vec::new();
             let done = process::run(spec, cancelled.clone(), |line| {
@@ -455,7 +490,14 @@ impl JobManager {
                     lines.remove(0);
                 }
             })
-            .await?;
+            .await;
+            let done = match done {
+                Ok(done) => done,
+                Err(e) => {
+                    results.push(refused(format!("could not start: {e}")));
+                    continue;
+                }
+            };
             lines.extend(
                 done.stderr
                     .lines()

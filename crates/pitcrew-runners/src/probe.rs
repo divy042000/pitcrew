@@ -20,6 +20,18 @@ pub fn locate(name: &str, configured: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
+/// Finds `program` for running inside `cwd`. A bare name is looked up on PATH
+/// only, never in `cwd`, so a file left in a worktree can't replace a real
+/// program. A name with a folder in it, such as `./gradlew`, is relative to `cwd`.
+#[must_use]
+pub fn find_program(program: &str, cwd: &Path) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    // Relative PATH entries would be read from the current folder.
+    let absolute = std::env::split_paths(&path).filter(|p| p.is_absolute());
+    let path = std::env::join_paths(absolute).ok()?;
+    which::which_in(program, Some(path), cwd).ok()
+}
+
 /// Runs a command and returns whether it succeeded and everything it printed.
 async fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
     let spec = Spec {
@@ -29,7 +41,6 @@ async fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
         stdin: None,
         timeout: LIMIT,
         keep_env: Vec::new(),
-        shell: None,
     };
     let (_keep, never) = watch::channel(false);
     let mut text = String::new();
@@ -101,6 +112,32 @@ mod tests {
         assert_eq!(signed_in("agy", false, agy), SignedIn::No);
         assert_eq!(signed_in("agy", false, "network error"), SignedIn::Unknown);
         assert_eq!(signed_in("claude", true, ""), SignedIn::Unknown);
+    }
+
+    #[test]
+    fn a_program_in_the_working_folder_does_not_replace_one_on_path() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "git",
+            "git.exe",
+            "git.cmd",
+            "git.bat",
+            "only-here",
+            "only-here.cmd",
+        ] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let git = find_program("git", dir.path()).unwrap();
+        assert!(!git.starts_with(dir.path()), "{}", git.display());
+        assert_eq!(find_program("only-here", dir.path()), None);
+        let relative = find_program("./only-here", dir.path());
+        assert!(relative.is_some() || cfg!(windows));
     }
 
     #[tokio::test]

@@ -20,5 +20,6 @@ pitcrew has no release yet. Before 1.0, only the latest minor release will recei
 
 ## Known limits
 
-Acceptance commands run unsandboxed, with your account, and execute code a worker wrote. See
+Acceptance commands run unsandboxed, with your account, and execute code a worker wrote. The
+`[verify] allow` list limits which commands start; it does not sandbox them. See
 [Vendor terms and safety](docs/src/terms-and-safety.md).

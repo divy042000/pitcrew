@@ -32,7 +32,13 @@ pub fn project(config: &str, runners: Vec<FakeRunner>) -> (tempfile::TempDir, Ar
         assert!(ok.success(), "git {args:?}");
     }
     fs::write(dir.path().join(".gitignore"), ".pitcrew/\n").unwrap();
-    let config = Config::from_toml(config).unwrap().config;
+    // Unless a test sets its own list, allow the git checks the cards use.
+    let config = if config.contains("[verify]") {
+        config.to_string()
+    } else {
+        format!("{config}\n[verify]\nallow = [\"git cat-file\"]")
+    };
+    let config = Config::from_toml(&config).unwrap().config;
     let runners = runners
         .into_iter()
         .map(|r| Arc::new(r) as Arc<dyn Runner>)

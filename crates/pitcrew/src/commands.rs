@@ -1,5 +1,6 @@
 //! The commands people type.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,36 @@ fn open(dir: &Path) -> Result<(Repo, LoadedConfig)> {
     Ok((repo, Config::from_toml(&text)?))
 }
 
+/// Commands to allow by default, chosen from the files at the top of the project.
+fn default_commands(root: &Path) -> Vec<&'static str> {
+    let kinds: [(&[&str], &[&str]); 4] = [
+        (
+            &["Cargo.toml"],
+            &[
+                "cargo test",
+                "cargo check",
+                "cargo build",
+                "cargo clippy",
+                "cargo fmt",
+            ],
+        ),
+        (
+            &["package.json"],
+            &["npm test", "npm run test", "npm run lint", "npm run build"],
+        ),
+        (
+            &["pyproject.toml", "setup.py", "requirements.txt"],
+            &["pytest", "python -m pytest"],
+        ),
+        (&["go.mod"], &["go test", "go vet", "go build"]),
+    ];
+    kinds
+        .iter()
+        .filter(|(files, _)| files.iter().any(|f| root.join(f).is_file()))
+        .flat_map(|(_, commands)| commands.iter().copied())
+        .collect()
+}
+
 /// The command that connects a hub to pitcrew.
 fn connect_command(hub: &str) -> &'static str {
     match hub {
@@ -60,7 +91,21 @@ pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
     let config_path = root.join(CONFIG_FILE);
     if !config_path.exists() {
         let hub = hub.unwrap_or("claude");
-        let text = format!("config_version = 1\nhub = \"{hub}\"\n");
+        let allow = default_commands(root)
+            .iter()
+            .fold(String::new(), |mut list, c| {
+                // Writing to a String can't fail.
+                let _ = write!(list, "\n    \"{c}\",");
+                list
+            });
+        let close = if allow.is_empty() { "]" } else { "\n]" };
+        let text = format!(
+            "config_version = 1\nhub = \"{hub}\"\n\n\
+             [verify]\n\
+             # Commands pitcrew may run to check a worker's change, by how they start.\n\
+             # They run without a sandbox. An empty list allows none.\n\
+             allow = [{allow}{close}\n"
+        );
         Config::from_toml(&text)?;
         fs::write(&config_path, text)?;
         writeln!(out, "wrote {CONFIG_FILE}")?;
@@ -71,6 +116,19 @@ pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
             out,
             "note: {CONFIG_FILE} already says hub = \"{}\"; edit it to use {wanted}",
             config.hub
+        )?;
+    }
+
+    if config.verify.allow.is_empty() {
+        writeln!(
+            out,
+            "no test commands are allowed yet; add them to [verify] allow"
+        )?;
+    } else {
+        writeln!(
+            out,
+            "workers' changes may be checked with: {}",
+            config.verify.allow.join(", ")
         )?;
     }
 
@@ -120,6 +178,13 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
             Config::default()
         }
     };
+    if config.verify.allow.is_empty() {
+        writeln!(
+            out,
+            "warn  no commands are allowed, so cards with acceptance commands are refused; \
+             add them to [verify] allow"
+        )?;
+    }
     for cli in BUILT_IN_CLIS {
         let settings = config.runner(cli);
         let is_hub = cli == config.hub;

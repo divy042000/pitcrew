@@ -11,7 +11,7 @@ use pitcrew_core::JobStatus;
 use pitcrew_store::JobFilter;
 
 const WAIT: Duration = Duration::from_secs(30);
-/// Succeeds only if the worker's file is there. Works in `sh` and `cmd`.
+/// Succeeds only if the worker's file is there.
 const CHECK: &str = "git cat-file -e HEAD:out.txt";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -45,14 +45,14 @@ async fn card_to_merged_change() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_command_fails_the_job_and_shows_its_output() {
     let (_dir, jobs) = project("", vec![writer("codex")]);
-    jobs.create_card(&card("C-2", "echo \"broken test\" && exit 3"))
+    jobs.create_card(&card("C-2", "git cat-file -e HEAD:absent.txt"))
         .unwrap();
     let id = jobs.delegate("C-2", "codex", None).unwrap().id;
     assert_eq!(jobs.wait(id, WAIT).await.unwrap().status, JobStatus::Failed);
     let result = jobs.result(id).unwrap();
-    assert_eq!(result.acceptance[0].exit, Some(3));
+    assert_eq!(result.acceptance[0].exit, Some(128));
     assert!(
-        result.acceptance[0].tail.contains("broken test"),
+        result.acceptance[0].tail.contains("absent.txt"),
         "{}",
         result.acceptance[0].tail
     );
@@ -117,4 +117,23 @@ async fn redacted_logs_hold_no_text() {
         !text.contains("I created") && !text.contains("Create out.txt"),
         "{text}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_outside_the_allow_list_are_refused() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    for bad in ["git push", "git cat-file -e HEAD && git push"] {
+        let refused = jobs.create_card(&card("C-9", bad));
+        assert!(matches!(refused, Err(JobError::Card(_))), "{bad}");
+    }
+    // Editing the saved card doesn't get round the check.
+    jobs.create_card(&card("C-9", CHECK)).unwrap();
+    let path = dir.path().join(".pitcrew/brain/cards/C-9.json");
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace(CHECK, "git push");
+    fs::write(&path, edited).unwrap();
+    let refused = jobs.delegate("C-9", "codex", None);
+    assert!(matches!(refused, Err(JobError::Card(_))));
+    assert_eq!(jobs.list(&JobFilter::default()).unwrap().len(), 0);
 }

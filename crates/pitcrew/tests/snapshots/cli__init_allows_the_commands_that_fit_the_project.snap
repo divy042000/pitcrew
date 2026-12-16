@@ -1,0 +1,17 @@
+---
+source: crates/pitcrew/tests/cli.rs
+expression: "fs::read_to_string(dir.path().join(\"pitcrew.toml\")).unwrap()"
+---
+config_version = 1
+hub = "claude"
+
+[verify]
+# Commands pitcrew may run to check a worker's change, by how they start.
+# They run without a sandbox. An empty list allows none.
+allow = [
+    "cargo test",
+    "cargo check",
+    "cargo build",
+    "cargo clippy",
+    "cargo fmt",
+]

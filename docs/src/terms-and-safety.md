@@ -18,5 +18,10 @@ worktree. **These commands are not sandboxed.** They run with your user account,
 code the worker just wrote. Your hub writes the cards, so read the commands before you approve
 them, and use pitcrew only on projects where you would run the workers' code yourself.
 
+The `[verify] allow` list in `pitcrew.toml` limits which commands run, and no shell is used (see
+[Configuration](configuration.md)). That does not contain the code under test: an allowed test
+runner still executes whatever the worker wrote, and some runners have options that start other
+programs. Check changes to `pitcrew.toml`, build scripts and test settings as carefully as code.
+
 pitcrew removes environment variables whose names look like credentials before it runs a
 worker or a command. That doesn't stop code from reading files your account can read.
