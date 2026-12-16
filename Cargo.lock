@@ -407,6 +407,11 @@ dependencies = [
 [[package]]
 name = "pitcrew-git"
 version = "0.1.0"
+dependencies = [
+ "pitcrew-core",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "pitcrew-router"
