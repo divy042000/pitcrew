@@ -143,6 +143,10 @@ pub struct Verify {
     /// Linter run on every change, after the formatter.
     #[serde(default)]
     pub lint: Option<String>,
+    /// The whole test suite. When set, a change is merged only if it passes on
+    /// the merged result.
+    #[serde(default)]
+    pub full: Option<String>,
 }
 
 /// What only a person may change.
@@ -317,9 +321,13 @@ impl Config {
             }
         }
         let allow = self.verify.allow.iter().map(|c| ("allow", c));
-        let checks = [("fmt", &self.verify.fmt), ("lint", &self.verify.lint)]
-            .into_iter()
-            .filter_map(|(key, c)| c.as_ref().map(|c| (key, c)));
+        let checks = [
+            ("fmt", &self.verify.fmt),
+            ("lint", &self.verify.lint),
+            ("full", &self.verify.full),
+        ]
+        .into_iter()
+        .filter_map(|(key, c)| c.as_ref().map(|c| (key, c)));
         for (key, command) in allow.chain(checks) {
             if let Err(e) = crate::verify::words(command) {
                 return invalid(format!("verify.{key}: {e}"));

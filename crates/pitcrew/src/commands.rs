@@ -334,10 +334,12 @@ pub fn inbox(dir: &Path, out: &mut impl Write) -> Result<()> {
 }
 
 /// Merges one job's change.
-pub fn apply(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
+pub async fn apply(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
     let id = Ulid::from_string(job).with_context(|| format!("`{job}` is not a job id"))?;
     let (repo, loaded) = open(dir)?;
-    JobManager::open(repo, loaded.config, Vec::new())?.apply(id, Approver::Founder)?;
+    JobManager::open(repo, loaded.config, Vec::new())?
+        .apply(id, Approver::Founder)
+        .await?;
     writeln!(out, "merged")?;
     Ok(())
 }

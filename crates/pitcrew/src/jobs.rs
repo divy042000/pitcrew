@@ -942,9 +942,41 @@ impl JobManager {
         Ok(removed)
     }
 
+    /// Runs the whole suite on the merged result in a copy, and moves the
+    /// user's branch only if it passes, so that branch never breaks.
+    async fn merge_if_green(
+        &self,
+        job: &Job,
+        wt: &Worktree,
+        full: &str,
+        message: &str,
+    ) -> Result<(), JobError> {
+        let words = verify::words(full).map_err(|e| JobError::State(e.to_string()))?;
+        let trial = self.repo.trial(wt, message)?;
+        let (_keep, never) = watch::channel(false);
+        let result = run_command(full, words, &trial.path, never).await;
+        let landed = match result {
+            Ok(check) if check.exit == Some(0) => self.repo.land(&trial).map_err(Into::into),
+            Ok(check) => {
+                self.note(
+                    job,
+                    "merge_refused",
+                    self.redact(serde_json::to_value(&check).map_err(StoreError::Json)?),
+                )?;
+                Err(JobError::State(format!(
+                    "not merged: `{full}` fails once this change is merged\n{}",
+                    check.tail
+                )))
+            }
+            Err(e) => Err(e),
+        };
+        self.repo.discard(&trial)?;
+        landed
+    }
+
     /// Merges a successful job into the user's branch and removes its worktree.
     /// Calling this is the approval. A high-risk change needs the founder.
-    pub fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
+    pub async fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
         let job = self.store.get(id)?;
         if !matches!(job.status, JobStatus::Succeeded | JobStatus::Approved) {
             return Err(JobError::State(format!(
@@ -962,13 +994,20 @@ impl JobManager {
         let wt = self
             .worktree_of(&job)
             .ok_or_else(|| JobError::State("this job's worktree is gone".into()))?;
-        if job.status == JobStatus::Succeeded {
-            self.store.update(id, |j| j.status = JobStatus::Approved)?;
+        let message = format!("pitcrew: apply {} by {}", job.card_id, job.cli);
+        let approve = |job: &Job| {
+            if job.status == JobStatus::Succeeded {
+                self.store.update(id, |j| j.status = JobStatus::Approved)?;
+            }
+            Ok::<_, JobError>(())
+        };
+        if let Some(full) = self.config.verify.full.clone() {
+            self.merge_if_green(&job, &wt, &full, &message).await?;
+            approve(&job)?;
+        } else {
+            approve(&job)?;
+            self.repo.apply(&wt, &message)?;
         }
-        self.repo.apply(
-            &wt,
-            &format!("pitcrew: apply {} by {}", job.card_id, job.cli),
-        )?;
         self.finish(id, |j| j.status = JobStatus::Merged)?;
         self.repo.remove(&wt)?;
         Ok(())

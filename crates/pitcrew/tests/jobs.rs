@@ -45,7 +45,7 @@ async fn card_to_merged_change() {
     let all = jobs.list(&JobFilter::default()).unwrap();
     assert_eq!(inbox::waiting(&all).len(), 1);
     assert!(inbox::digest(&all, 0, 0).starts_with("waiting for approval: 1"));
-    jobs.apply(id, Approver::Hub).unwrap();
+    jobs.apply(id, Approver::Hub).await.unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("out.txt")).unwrap(),
         "hello\n"
@@ -68,7 +68,7 @@ async fn a_failing_command_fails_the_job_and_shows_its_output() {
         result.acceptance[0].tail
     );
     assert!(matches!(
-        jobs.apply(id, Approver::Hub),
+        jobs.apply(id, Approver::Hub).await,
         Err(JobError::State(_))
     ));
 }
@@ -174,7 +174,7 @@ async fn every_attempt_is_recorded_in_the_ledger() {
     );
     let second = jobs.delegate("C-1", "codex", None).unwrap().id;
     jobs.wait(second, WAIT).await.unwrap();
-    jobs.apply(second, Approver::Hub).unwrap();
+    jobs.apply(second, Approver::Hub).await.unwrap();
 
     let entries = Store::open(&dir.path().join(".pitcrew/pitcrew.db"))
         .unwrap()
@@ -316,9 +316,38 @@ async fn a_high_risk_change_needs_the_founder() {
     let result = jobs.result(id).unwrap();
     assert_eq!(result.risk, Some(Risk::High), "{:?}", result.risk_reasons);
 
-    let refused = jobs.apply(id, Approver::Hub).unwrap_err().to_string();
+    let refused = jobs.apply(id, Approver::Hub).await.unwrap_err().to_string();
     assert!(refused.contains("Cargo.toml"), "{refused}");
     assert!(!dir.path().join("out.txt").exists());
-    jobs.apply(id, Approver::Founder).unwrap();
+    jobs.apply(id, Approver::Founder).await.unwrap();
+    assert!(dir.path().join("out.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_breaks_the_full_suite_is_not_merged() {
+    // The "suite" passes only while `out.txt` is absent.
+    let config =
+        "[verify]\nallow = [\"git cat-file\"]\nfull = \"git diff --exit-code HEAD~1 -- out.txt\"";
+    let (dir, jobs) = project(config, vec![writer("codex")]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+
+    let refused = jobs.apply(id, Approver::Hub).await.unwrap_err();
+    assert!(refused.to_string().contains("not merged"), "{refused}");
+    assert!(!dir.path().join("out.txt").exists());
+    assert_eq!(jobs.result(id).unwrap().status, JobStatus::Succeeded);
+    let trials = dir.path().join(".pitcrew/worktrees/_trial-C-1-1");
+    assert!(!trials.exists(), "the trial copy was left behind");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_passes_the_full_suite_is_merged() {
+    let config = "[verify]\nallow = [\"git cat-file\"]\nfull = \"git cat-file -e HEAD:out.txt\"";
+    let (dir, jobs) = project(config, vec![writer("codex")]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+    jobs.apply(id, Approver::Hub).await.unwrap();
     assert!(dir.path().join("out.txt").exists());
 }

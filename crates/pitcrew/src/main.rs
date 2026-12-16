@@ -100,7 +100,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
-        Command::Apply { job } => commands::apply(&dir, &job, &mut out)?,
+        Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
         Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
         Command::Config {

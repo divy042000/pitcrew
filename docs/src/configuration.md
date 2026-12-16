@@ -23,6 +23,9 @@ allow = ["cargo test", "cargo clippy"]
 # Run on every change first; a failure stops the checks.
 fmt = "cargo fmt --check"
 lint = "cargo clippy -- -D warnings"
+# The whole suite. A change is merged only if this passes on the merged result.
+# It runs in a fresh copy, so expect a full build each time.
+full = "cargo test"
 
 [logs]
 redact = false            # true: keep lengths, not prompt or output text

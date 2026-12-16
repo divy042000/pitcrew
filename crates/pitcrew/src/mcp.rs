@@ -201,11 +201,11 @@ impl HubServer {
         description = "Review the diff first. Merges a successful job into the current branch; conflicts are reported and nothing changes. A high-risk change is refused: tell the founder to merge it, and do not run that command yourself."
     )]
     async fn job_apply(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
-        reply(
-            job_id(&a.job_id)
-                .and_then(|id| self.jobs.apply(id, Approver::Hub))
-                .map(|()| "merged"),
-        )
+        let merged = match job_id(&a.job_id) {
+            Ok(id) => self.jobs.apply(id, Approver::Hub).await,
+            Err(e) => Err(e),
+        };
+        reply(merged.map(|()| "merged"))
     }
 }
 

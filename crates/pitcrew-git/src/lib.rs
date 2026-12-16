@@ -65,6 +65,15 @@ pub struct DiffStat {
     pub deletions: u64,
 }
 
+/// A merge made to one side, for testing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trial {
+    /// Where it is checked out.
+    pub path: PathBuf,
+    /// The merge commit.
+    pub commit: String,
+}
+
 /// A git repository.
 #[derive(Debug, Clone)]
 pub struct Repo {
@@ -215,6 +224,58 @@ impl Repo {
         } else {
             Err(GitError::Conflict(conflicts))
         }
+    }
+
+    /// Merges the job's branch with the current commit in a separate copy, so
+    /// the result can be tested before the user's branch moves.
+    pub fn trial(&self, wt: &Worktree, message: &str) -> Result<Trial, GitError> {
+        if !git!(&self.root, "status", "--porcelain", "--untracked-files=no")?
+            .trim()
+            .is_empty()
+        {
+            return Err(GitError::DirtyTree);
+        }
+        let name = wt.branch.rsplit('/').next().unwrap_or("job");
+        let path = self.root.join(WORKTREE_DIR).join(format!("_trial-{name}"));
+        git!(&self.root, "worktree", "add", "--detach", path, "HEAD")?;
+        let trial = Trial {
+            path,
+            commit: String::new(),
+        };
+        let merged = git!(&trial.path, "merge", "--no-ff", "-m", message, wt.branch)
+            .and_then(|_| git!(&trial.path, "rev-parse", "HEAD"));
+        match merged {
+            Ok(commit) => Ok(Trial {
+                commit: commit.trim().to_string(),
+                ..trial
+            }),
+            Err(error) => {
+                let conflicts: Vec<String> =
+                    git!(&trial.path, "diff", "--name-only", "--diff-filter=U")?
+                        .lines()
+                        .map(ToString::to_string)
+                        .collect();
+                self.discard(&trial)?;
+                if conflicts.is_empty() {
+                    Err(error)
+                } else {
+                    Err(GitError::Conflict(conflicts))
+                }
+            }
+        }
+    }
+
+    /// Moves the user's branch to a tested merge. Refused if the branch has
+    /// moved since the trial was made.
+    pub fn land(&self, trial: &Trial) -> Result<(), GitError> {
+        git!(&self.root, "merge", "--ff-only", trial.commit)?;
+        Ok(())
+    }
+
+    /// Removes a trial copy.
+    pub fn discard(&self, trial: &Trial) -> Result<(), GitError> {
+        git!(&self.root, "worktree", "remove", "--force", trial.path)?;
+        Ok(())
     }
 
     /// Deletes the worktree and its branch, including uncommitted work.
