@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use ulid::Ulid;
 
+use crate::map::ExplorationMap;
+
 /// Longest a worker may run.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Longest one acceptance command may run.
@@ -554,11 +556,17 @@ impl JobManager {
             }
         };
         let stop = handle.canceller();
+        // A redacted project keeps no record of what tools were given.
+        let map_path = self.map_path(job.id);
+        let mut map = ExplorationMap::load(&map_path);
         let mut listening = true;
         while listening {
             tokio::select! {
                 event = received.recv() => match event {
                     Some(event) => {
+                        if !self.config.logs.redact {
+                            map.record(&event);
+                        }
                         let data = serde_json::to_value(&event).map_err(StoreError::Json)?;
                         self.note(job, "event", self.redact(data))?;
                     }
@@ -572,7 +580,17 @@ impl JobManager {
         }
         // Keep draining so the runner is never blocked on a full channel.
         tokio::spawn(async move { while received.recv().await.is_some() {} });
-        Ok(handle.wait().await)
+        let outcome = handle.wait().await;
+        map.save(&map_path)?;
+        Ok(outcome)
+    }
+
+    /// Where a job's exploration map is kept.
+    fn map_path(&self, id: Ulid) -> PathBuf {
+        self.brain()
+            .join("jobs")
+            .join(id.to_string())
+            .join("map.json")
     }
 
     /// Commits the change, runs the card's commands and records the verdict.

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use common::{card, project, slow, writer};
 use pitcrew::jobs::{JobError, JobManager};
+use pitcrew::map::ExplorationMap;
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::{Event, Job, JobStatus, Usage};
 use pitcrew_runners::FakeRunner;
@@ -258,4 +259,29 @@ async fn a_paused_job_can_be_cancelled_or_picked_up_later() {
         .unwrap();
     assert_eq!(jobs.resume_paused().unwrap(), 1);
     until(&jobs, left.id, JobStatus::Succeeded).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_worker_touched_is_saved_in_the_brain() {
+    let mut fake = writer("codex");
+    let call = Event::ToolCall {
+        tool: "read".into(),
+        input: "a.txt".into(),
+    };
+    let change = Event::FileChange {
+        path: "out.txt".into(),
+    };
+    fake.events.insert(0, (Duration::ZERO, change));
+    fake.events.insert(0, (Duration::ZERO, call));
+    let (dir, jobs) = project("", vec![fake]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+
+    let path = dir
+        .path()
+        .join(format!(".pitcrew/brain/jobs/{id}/map.json"));
+    let map = ExplorationMap::load(&path);
+    assert!(map.files_changed.contains("out.txt"), "{map:?}");
+    assert_eq!(map.tool_calls[0].tool, "read");
 }
