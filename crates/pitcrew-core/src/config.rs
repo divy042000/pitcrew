@@ -134,7 +134,7 @@ impl Default for Routing {
 /// Log settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Logs {
-    /// Store hashes instead of prompt and output text.
+    /// Keep lengths instead of prompt and output text.
     #[serde(default)]
     pub redact: bool,
 }

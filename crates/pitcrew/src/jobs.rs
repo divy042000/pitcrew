@@ -1,0 +1,672 @@
+//! Runs cards as jobs: queue, worktree, worker, acceptance commands, result.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use pitcrew_core::{Config, ErrorCode, Event, Job, JobStatus, Permission, TaskCard, Usage};
+use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
+use pitcrew_runners::process::{self, End, Spec};
+use pitcrew_runners::{Outcome, RunRequest, Runner};
+use pitcrew_store::{JobFilter, LogError, Record, RunLog, Store, StoreError, now_ms};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc, watch};
+use ulid::Ulid;
+
+/// Longest a worker may run.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// Longest one acceptance command may run.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Longest summary handed to the hub, to protect its context.
+const SUMMARY_CHARS: usize = 6_000;
+/// Longest brain file copied into a worker's prompt.
+const REF_CHARS: usize = 8_000;
+/// Output lines kept from each acceptance command.
+const TAIL_LINES: usize = 20;
+
+/// Why a request was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum JobError {
+    /// The card doesn't exist or isn't valid.
+    #[error("{0}")]
+    Card(String),
+    /// The worker can't be used.
+    #[error("{0}")]
+    Runner(String),
+    /// The job isn't in a state that allows this.
+    #[error("{0}")]
+    State(String),
+    /// Git failed.
+    #[error(transparent)]
+    Git(#[from] GitError),
+    /// The job database failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The log failed.
+    #[error(transparent)]
+    Log(#[from] LogError),
+    /// A file operation failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// How one acceptance command went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct CommandResult {
+    /// The command line.
+    pub cmd: String,
+    /// Exit status; absent if it didn't finish.
+    pub exit: Option<i32>,
+    /// The end of its output.
+    pub tail: String,
+}
+
+/// What the hub is told about a job. Never the full transcript.
+#[derive(Debug, Clone, Serialize)]
+pub struct JobResult {
+    /// Job id.
+    pub job_id: Ulid,
+    /// Card id.
+    pub card_id: String,
+    /// Worker name.
+    pub cli: String,
+    /// Model, if one was chosen.
+    pub model: Option<String>,
+    /// Which try this was.
+    pub attempt: u32,
+    /// Current status.
+    pub status: JobStatus,
+    /// The worker's final message or the failure.
+    pub summary: Option<String>,
+    /// Size of the change.
+    pub diffstat: Option<(u64, u64, u64)>,
+    /// Acceptance command results.
+    pub acceptance: Vec<CommandResult>,
+    /// Resources used.
+    pub usage: Usage,
+    /// Where the change is.
+    pub worktree: Option<PathBuf>,
+}
+
+/// Runs and tracks jobs for one repository.
+pub struct JobManager {
+    repo: Repo,
+    config: Config,
+    store: Store,
+    log: RunLog,
+    runners: BTreeMap<String, Arc<dyn Runner>>,
+    slots: BTreeMap<String, Arc<Semaphore>>,
+    active: Mutex<HashMap<Ulid, watch::Sender<bool>>>,
+}
+
+impl JobManager {
+    /// Opens the project in `repo`, keeping data under `.pitcrew/`.
+    pub fn open(
+        repo: Repo,
+        config: Config,
+        runners: Vec<Arc<dyn Runner>>,
+    ) -> Result<Arc<Self>, JobError> {
+        let home = repo.root().join(".pitcrew");
+        fs::create_dir_all(home.join("brain/cards"))?;
+        let store = Store::open(&home.join("pitcrew.db"))?;
+        let log = RunLog::open(&home.join("logs"))?;
+        let runners: BTreeMap<_, _> = runners
+            .into_iter()
+            .map(|r| (r.name().to_string(), r))
+            .collect();
+        let slots = runners
+            .keys()
+            .map(|name| {
+                let n = config.runner(name).max_parallel as usize;
+                (name.clone(), Arc::new(Semaphore::new(n)))
+            })
+            .collect();
+        Ok(Arc::new(Self {
+            repo,
+            config,
+            store,
+            log,
+            runners,
+            slots,
+            active: Mutex::default(),
+        }))
+    }
+
+    fn brain(&self) -> PathBuf {
+        self.repo.root().join(".pitcrew/brain")
+    }
+
+    fn card_path(&self, id: &str) -> Result<PathBuf, JobError> {
+        if !pitcrew_core::card::is_valid_id(id) {
+            return Err(JobError::Card(format!("`{id}` is not a valid card id")));
+        }
+        Ok(self.brain().join("cards").join(format!("{id}.json")))
+    }
+
+    /// Validates a card and saves it in the brain.
+    pub fn create_card(&self, card: &TaskCard) -> Result<(), JobError> {
+        card.validate().map_err(|e| JobError::Card(e.to_string()))?;
+        let json = serde_json::to_string_pretty(card).map_err(StoreError::Json)?;
+        fs::write(self.card_path(&card.id)?, json)?;
+        Ok(())
+    }
+
+    /// Reads a saved card.
+    pub fn card(&self, id: &str) -> Result<TaskCard, JobError> {
+        let text = fs::read_to_string(self.card_path(id)?)
+            .map_err(|e| JobError::Card(format!("card `{id}` could not be read: {e}")))?;
+        let card: TaskCard = serde_json::from_str(&text)
+            .map_err(|e| JobError::Card(format!("card `{id}` is not valid: {e}")))?;
+        card.validate().map_err(|e| JobError::Card(e.to_string()))?;
+        if card.id != id {
+            return Err(JobError::Card(format!(
+                "card file `{id}` holds card `{}`",
+                card.id
+            )));
+        }
+        Ok(card)
+    }
+
+    /// Queues a card for a worker and returns at once.
+    pub fn delegate(
+        self: &Arc<Self>,
+        card_id: &str,
+        cli: &str,
+        model: Option<String>,
+    ) -> Result<Job, JobError> {
+        let card = self.card(card_id)?;
+        if cli == self.config.hub {
+            return Err(JobError::Runner(format!(
+                "`{cli}` is the hub, so it can't also be a worker"
+            )));
+        }
+        if self.config.runner(cli).enabled != Some(true) {
+            return Err(JobError::Runner(format!(
+                "runner `{cli}` is turned off in pitcrew.toml"
+            )));
+        }
+        let runner = self.runners.get(cli).cloned().ok_or_else(|| {
+            JobError::Runner(format!("runner `{cli}` isn't available in this build"))
+        })?;
+        for dependency in &card.depends_on {
+            let filter = JobFilter {
+                card_id: Some(dependency.clone()),
+                status: Some(JobStatus::Merged),
+            };
+            if self.store.list(&filter)?.is_empty() {
+                return Err(JobError::State(format!(
+                    "card `{dependency}` must be merged first"
+                )));
+            }
+        }
+        let earlier = self.store.list(&JobFilter {
+            card_id: Some(card.id.clone()),
+            status: None,
+        })?;
+        if let Some(busy) = earlier
+            .iter()
+            .find(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running))
+        {
+            return Err(JobError::State(format!(
+                "job {} is already working on this card",
+                busy.id
+            )));
+        }
+        let attempt = u32::try_from(earlier.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
+        let mut job = Job::new(card.id.clone(), cli, attempt);
+        job.model = model;
+        self.store.insert(&job)?;
+        self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
+
+        let (stop, stopped) = watch::channel(false);
+        self.active().insert(job.id, stop);
+        let manager = Arc::clone(self);
+        let queued = job.clone();
+        tokio::spawn(async move {
+            let id = queued.id;
+            if let Err(error) = manager.run(queued, card, runner, stopped).await {
+                manager.fail(id, &error.to_string());
+            }
+            manager.active().remove(&id);
+        });
+        Ok(job)
+    }
+
+    fn active(&self) -> std::sync::MutexGuard<'_, HashMap<Ulid, watch::Sender<bool>>> {
+        self.active.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note(&self, job: &Job, kind: &str, data: Value) -> Result<(), JobError> {
+        Ok(self
+            .log
+            .append(&Record::new(kind, data).for_job(job.id, job.card_id.clone()))?)
+    }
+
+    /// Ends a job after an error inside pitcrew itself.
+    fn fail(&self, id: Ulid, message: &str) {
+        let updated = self.store.update(id, |j| {
+            if j.status.can_become(JobStatus::Failed) {
+                j.status = JobStatus::Failed;
+                j.summary = Some(message.to_string());
+                j.ended_ms = Some(now_ms());
+            }
+        });
+        // If even this fails there is nowhere left to report it but the log.
+        let _ = updated.map(|job| {
+            self.note(
+                &job,
+                "status",
+                json!({"status": job.status, "error": message}),
+            )
+        });
+    }
+
+    fn finish(&self, id: Ulid, change: impl FnOnce(&mut Job)) -> Result<(), JobError> {
+        let job = self.store.update(id, |j| {
+            change(j);
+            j.ended_ms = Some(now_ms());
+        })?;
+        self.note(
+            &job,
+            "status",
+            json!({"status": job.status, "usage": job.usage}),
+        )
+    }
+
+    async fn run(
+        self: &Arc<Self>,
+        job: Job,
+        card: TaskCard,
+        runner: Arc<dyn Runner>,
+        mut cancelled: watch::Receiver<bool>,
+    ) -> Result<(), JobError> {
+        let slot = self
+            .slots
+            .get(&job.cli)
+            .cloned()
+            .ok_or_else(|| JobError::Runner(format!("no slot for `{}`", job.cli)))?;
+        let _permit = tokio::select! {
+            permit = slot.acquire_owned() => permit.map_err(|e| JobError::State(e.to_string()))?,
+            Ok(_) = cancelled.wait_for(|c| *c) => {
+                return self.finish(job.id, |j| j.status = JobStatus::Cancelled);
+            }
+        };
+        let worktree = self.repo.create(&card.id, job.attempt)?;
+        self.store.update(job.id, |j| {
+            j.status = JobStatus::Running;
+            j.worktree = Some(worktree.path.clone());
+            j.branch = Some(worktree.branch.clone());
+        })?;
+
+        let outcome = self
+            .work(&job, &card, &worktree, runner, &mut cancelled)
+            .await?;
+        self.conclude(&job, &card, &worktree, outcome, cancelled)
+            .await
+    }
+
+    /// Runs the worker on the card, logging everything it reports.
+    async fn work(
+        &self,
+        job: &Job,
+        card: &TaskCard,
+        worktree: &Worktree,
+        runner: Arc<dyn Runner>,
+        cancelled: &mut watch::Receiver<bool>,
+    ) -> Result<Outcome, JobError> {
+        let prompt = self.prompt(card);
+        self.note(job, "prompt", self.redact(json!({"text": prompt})))?;
+        let request = RunRequest {
+            prompt,
+            cwd: worktree.path.clone(),
+            model: job.model.clone(),
+            permission: match self.config.permissions.default {
+                Permission::Full => Permission::Edit,
+                other => other,
+            },
+            resume: None,
+            timeout: WORKER_TIMEOUT,
+        };
+        let (events, mut received) = mpsc::channel::<Event>(64);
+        let handle = match runner.start(request, events).await {
+            Ok(handle) => handle,
+            Err(e) => {
+                return Ok(Outcome {
+                    error: Some((e.code, e.message)),
+                    ..Outcome::default()
+                });
+            }
+        };
+        let stop = handle.canceller();
+        let mut listening = true;
+        while listening {
+            tokio::select! {
+                event = received.recv() => match event {
+                    Some(event) => {
+                        let data = serde_json::to_value(&event).map_err(StoreError::Json)?;
+                        self.note(job, "event", self.redact(data))?;
+                    }
+                    None => listening = false,
+                },
+                Ok(_) = cancelled.wait_for(|c| *c) => {
+                    stop.cancel();
+                    listening = false;
+                }
+            }
+        }
+        // Keep draining so the runner is never blocked on a full channel.
+        tokio::spawn(async move { while received.recv().await.is_some() {} });
+        Ok(handle.wait().await)
+    }
+
+    /// Commits the change, runs the card's commands and records the verdict.
+    async fn conclude(
+        &self,
+        job: &Job,
+        card: &TaskCard,
+        worktree: &Worktree,
+        outcome: Outcome,
+        cancelled: watch::Receiver<bool>,
+    ) -> Result<(), JobError> {
+        if let Some((code, message)) = outcome.error {
+            let status = if code == ErrorCode::Cancelled {
+                JobStatus::Cancelled
+            } else {
+                JobStatus::Failed
+            };
+            return self.finish(job.id, |j| {
+                j.status = status;
+                j.error = Some(code);
+                j.session_id = outcome.session_id;
+                j.usage = outcome.usage;
+                j.summary = Some(clip(&message, SUMMARY_CHARS));
+            });
+        }
+
+        self.repo
+            .commit_all(worktree, &format!("pitcrew: {} ({})", card.title, card.id))?;
+        let results = self.accept(card, &worktree.path, cancelled.clone()).await?;
+        for result in &results {
+            self.note(
+                job,
+                "acceptance",
+                self.redact(serde_json::to_value(result).map_err(StoreError::Json)?),
+            )?;
+        }
+        let status = if *cancelled.borrow() {
+            JobStatus::Cancelled
+        } else if results.iter().all(|r| r.exit == Some(0)) {
+            JobStatus::Succeeded
+        } else {
+            JobStatus::Failed
+        };
+        fs::write(
+            self.results_path(job.id)?,
+            serde_json::to_string(&results).map_err(StoreError::Json)?,
+        )?;
+        self.finish(job.id, |j| {
+            j.status = status;
+            j.session_id = outcome.session_id;
+            j.usage = outcome.usage;
+            j.summary = outcome.final_text.map(|t| clip(&t, SUMMARY_CHARS));
+        })
+    }
+
+    fn results_path(&self, id: Ulid) -> Result<PathBuf, JobError> {
+        let dir = self.repo.root().join(".pitcrew/results");
+        fs::create_dir_all(&dir)?;
+        Ok(dir.join(format!("{id}.json")))
+    }
+
+    /// Runs the card's commands in the worktree, stopping at nothing: the hub
+    /// sees every result.
+    async fn accept(
+        &self,
+        card: &TaskCard,
+        worktree: &Path,
+        cancelled: watch::Receiver<bool>,
+    ) -> Result<Vec<CommandResult>, JobError> {
+        let mut results = Vec::new();
+        for command in card
+            .acceptance
+            .commands
+            .iter()
+            .filter(|c| !c.trim().is_empty())
+        {
+            let spec = Spec {
+                program: PathBuf::new(),
+                args: Vec::new(),
+                cwd: worktree.to_path_buf(),
+                stdin: None,
+                timeout: COMMAND_TIMEOUT,
+                keep_env: Vec::new(),
+                shell: Some(command.clone()),
+            };
+            let mut lines: Vec<String> = Vec::new();
+            let done = process::run(spec, cancelled.clone(), |line| {
+                lines.push(line);
+                if lines.len() > TAIL_LINES {
+                    lines.remove(0);
+                }
+            })
+            .await?;
+            lines.extend(
+                done.stderr
+                    .lines()
+                    .rev()
+                    .take(TAIL_LINES)
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev(),
+            );
+            let exit = match done.end {
+                End::Exited(code) => code,
+                End::TimedOut | End::Cancelled => None,
+            };
+            results.push(CommandResult {
+                cmd: command.clone(),
+                exit,
+                tail: clip(&lines.join("\n"), SUMMARY_CHARS),
+            });
+        }
+        Ok(results)
+    }
+
+    /// The instructions every worker gets, built the same way for all of them.
+    fn prompt(&self, card: &TaskCard) -> String {
+        let list = |items: &[String]| {
+            items.iter().fold(String::new(), |mut out, item| {
+                // Writing to a String can't fail.
+                let _ = writeln!(out, "- {item}");
+                out
+            })
+        };
+        let mut p = format!("Task {}: {}\n\nGoal:\n{}\n", card.id, card.title, card.goal);
+        let mut section = |heading: &str, items: &[String]| {
+            if !items.is_empty() {
+                let _ = write!(p, "\n{heading}\n{}", list(items));
+            }
+        };
+        section("It is done when:", &card.acceptance.criteria);
+        section(
+            "These commands must pass; run them before finishing:",
+            &card.acceptance.commands,
+        );
+        section(
+            "Files in scope (change others only if you must, and say so):",
+            &card.files_in_scope,
+        );
+        let conventions = "conventions.md".to_string();
+        for reference in std::iter::once(&conventions).chain(&card.context_refs) {
+            if let Some(text) = self.brain_text(reference) {
+                let _ = write!(p, "\n--- {reference} ---\n{}\n", clip(&text, REF_CHARS));
+            }
+        }
+        p + "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n"
+    }
+
+    /// A brain file named by a card, if it is inside the brain.
+    fn brain_text(&self, reference: &str) -> Option<String> {
+        let file = Path::new(reference.split('#').next()?);
+        if !file.components().all(|c| matches!(c, Component::Normal(_))) {
+            return None;
+        }
+        let brain = self.brain().canonicalize().ok()?;
+        // Resolving links keeps a link inside the brain from reaching outside it.
+        let path = brain.join(file).canonicalize().ok()?;
+        path.starts_with(&brain)
+            .then(|| fs::read_to_string(path).ok())
+            .flatten()
+    }
+
+    fn redact(&self, mut data: Value) -> Value {
+        if self.config.logs.redact {
+            redact_strings(&mut data);
+        }
+        data
+    }
+
+    /// Waits until the job ends or `limit` passes, and returns it.
+    pub async fn wait(&self, id: Ulid, limit: Duration) -> Result<Job, JobError> {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let job = self.store.get(id)?;
+            let busy = matches!(job.status, JobStatus::Queued | JobStatus::Running);
+            if !busy || tokio::time::Instant::now() >= deadline {
+                return Ok(job);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// The short report on a job.
+    pub fn result(&self, id: Ulid) -> Result<JobResult, JobError> {
+        let job = self.store.get(id)?;
+        let acceptance = match fs::read_to_string(self.results_path(id)?) {
+            Ok(text) => serde_json::from_str(&text).map_err(StoreError::Json)?,
+            Err(_) => Vec::new(),
+        };
+        let diffstat = self
+            .worktree_of(&job)
+            .and_then(|wt| self.repo.diffstat(&wt).ok())
+            .map(
+                |DiffStat {
+                     files,
+                     insertions,
+                     deletions,
+                 }| (files, insertions, deletions),
+            );
+        Ok(JobResult {
+            job_id: job.id,
+            card_id: job.card_id,
+            cli: job.cli,
+            model: job.model,
+            attempt: job.attempt,
+            status: job.status,
+            summary: job.summary,
+            diffstat,
+            acceptance,
+            usage: job.usage,
+            worktree: job.worktree,
+        })
+    }
+
+    /// Jobs, oldest first.
+    pub fn list(&self, filter: &JobFilter) -> Result<Vec<Job>, JobError> {
+        Ok(self.store.list(filter)?)
+    }
+
+    /// The job's worktree, if it still exists.
+    fn worktree_of(&self, job: &Job) -> Option<Worktree> {
+        let path = job.worktree.clone()?;
+        let name = format!("{}-{}", job.card_id, job.attempt);
+        // Only ever a folder pitcrew itself made.
+        (path == self.repo.root().join(WORKTREE_DIR).join(name) && path.exists())
+            .then(|| Worktree {
+                path,
+                branch: job.branch.clone().unwrap_or_default(),
+                base: String::new(),
+            })
+            .and_then(|mut wt| {
+                wt.base = self.repo.merge_base(&wt).ok()?;
+                Some(wt)
+            })
+    }
+
+    /// The job's change as a unified diff.
+    pub fn diff(&self, id: Ulid, path: Option<&str>) -> Result<String, JobError> {
+        let job = self.store.get(id)?;
+        let wt = self
+            .worktree_of(&job)
+            .ok_or_else(|| JobError::State("this job has no worktree to compare".into()))?;
+        Ok(self.repo.diff(&wt, path)?)
+    }
+
+    /// Stops a queued or running job.
+    pub fn cancel(&self, id: Ulid) -> Result<(), JobError> {
+        if let Some(cancel) = self.active().get(&id) {
+            let _ = cancel.send(true);
+            return Ok(());
+        }
+        // Left over from a pitcrew that stopped; nothing is running it.
+        self.finish(id, |j| {
+            if matches!(j.status, JobStatus::Queued | JobStatus::Running) {
+                j.status = JobStatus::Cancelled;
+            }
+        })
+    }
+
+    /// Merges a successful job into the user's branch and removes its worktree.
+    /// Calling this is the hub's approval.
+    pub fn apply(&self, id: Ulid) -> Result<(), JobError> {
+        let job = self.store.get(id)?;
+        if !matches!(job.status, JobStatus::Succeeded | JobStatus::Approved) {
+            return Err(JobError::State(format!(
+                "only a successful job can be applied; this one is {}",
+                job.status.as_str()
+            )));
+        }
+        let wt = self
+            .worktree_of(&job)
+            .ok_or_else(|| JobError::State("this job's worktree is gone".into()))?;
+        if job.status == JobStatus::Succeeded {
+            self.store.update(id, |j| j.status = JobStatus::Approved)?;
+        }
+        self.repo.apply(
+            &wt,
+            &format!("pitcrew: apply {} by {}", job.card_id, job.cli),
+        )?;
+        self.finish(id, |j| j.status = JobStatus::Merged)?;
+        self.repo.remove(&wt)?;
+        Ok(())
+    }
+}
+
+/// Shortens text, saying that it did.
+fn clip(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((end, _)) => format!("{}\n[cut]", text.get(..end).unwrap_or_default()),
+        None => text.to_string(),
+    }
+}
+
+/// Replaces free text in a log record with its length.
+fn redact_strings(value: &mut Value) {
+    match value {
+        Value::String(s) => *s = format!("[redacted {} bytes]", s.len()),
+        Value::Array(items) => items.iter_mut().for_each(redact_strings),
+        Value::Object(map) => map
+            .iter_mut()
+            // The record's own labels stay readable.
+            .filter(|(key, _)| !matches!(key.as_str(), "type" | "code"))
+            .for_each(|(_, v)| redact_strings(v)),
+        _ => {}
+    }
+}

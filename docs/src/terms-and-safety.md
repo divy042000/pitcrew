@@ -10,3 +10,13 @@ pitcrew follows these rules:
 
 Each vendor's terms are your responsibility. Check the current terms for your plan, especially
 before using a subscription CLI as a background worker.
+
+## Acceptance commands run on your machine
+
+After a worker finishes, pitcrew runs the card's acceptance commands itself, in the job's
+worktree. **These commands are not sandboxed.** They run with your user account, and tests run
+code the worker just wrote. Your hub writes the cards, so read the commands before you approve
+them, and use pitcrew only on projects where you would run the workers' code yourself.
+
+pitcrew removes environment variables whose names look like credentials before it runs a
+worker or a command. That doesn't stop code from reading files your account can read.

@@ -32,6 +32,8 @@ pub struct Spec {
     pub timeout: Duration,
     /// Secret-looking environment variables that may still be passed on.
     pub keep_env: Vec<String>,
+    /// A command line for the system shell, instead of `program` and `args`.
+    pub shell: Option<String>,
 }
 
 /// Why the program stopped.
@@ -52,6 +54,21 @@ pub struct Finished {
     pub end: End,
     /// The last part of its error output.
     pub stderr: String,
+}
+
+#[cfg(windows)]
+fn shell_command(line: &str) -> Command {
+    let mut command = Command::new("cmd");
+    // cmd does its own quoting, so the line must not be escaped for it.
+    command.raw_arg(format!("/S /C \"{line}\""));
+    command
+}
+
+#[cfg(not(windows))]
+fn shell_command(line: &str) -> Command {
+    let mut command = Command::new("sh");
+    command.args(["-c", line]);
+    command
 }
 
 /// Whether a variable's name suggests it holds a credential.
@@ -77,9 +94,14 @@ pub async fn run(
     mut cancel: watch::Receiver<bool>,
     mut on_line: impl FnMut(String) + Send,
 ) -> io::Result<Finished> {
-    let mut command = Command::new(&spec.program);
+    let mut command = if let Some(line) = &spec.shell {
+        shell_command(line)
+    } else {
+        let mut command = Command::new(&spec.program);
+        command.args(spec.args.iter().map(OsStr::new));
+        command
+    };
     command
-        .args(spec.args.iter().map(OsStr::new))
         .current_dir(&spec.cwd)
         .stdin(if spec.stdin.is_some() {
             Stdio::piped()
@@ -219,6 +241,7 @@ mod tests {
             stdin: None,
             timeout: limit,
             keep_env: vec![],
+            shell: None,
         }
     }
 

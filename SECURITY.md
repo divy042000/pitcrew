@@ -17,3 +17,8 @@ You can expect an acknowledgement within 7 days.
 ## Supported versions
 
 pitcrew has no release yet. Before 1.0, only the latest minor release will receive fixes.
+
+## Known limits
+
+Acceptance commands run unsandboxed, with your account, and execute code a worker wrote. See
+[Vendor terms and safety](docs/src/terms-and-safety.md).

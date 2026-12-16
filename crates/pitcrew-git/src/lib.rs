@@ -133,6 +133,14 @@ impl Repo {
         Ok(Worktree { path, branch, base })
     }
 
+    /// The commit a job branch and the current branch share, for a worktree
+    /// loaded from the database.
+    pub fn merge_base(&self, wt: &Worktree) -> Result<String, GitError> {
+        Ok(git!(&self.root, "merge-base", "HEAD", wt.branch)?
+            .trim()
+            .to_string())
+    }
+
     /// Commits whatever the worker left uncommitted. Returns whether there was
     /// anything to commit.
     pub fn commit_all(&self, wt: &Worktree, message: &str) -> Result<bool, GitError> {

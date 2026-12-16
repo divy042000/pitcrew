@@ -492,8 +492,16 @@ dependencies = [
  "anyhow",
  "clap",
  "pitcrew-core",
+ "pitcrew-git",
+ "pitcrew-runners",
+ "pitcrew-store",
  "schemars",
+ "serde",
  "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "ulid",
 ]
 
 [[package]]
