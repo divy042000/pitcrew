@@ -1,0 +1,10 @@
+# Internal planning notes: never commit (public repo)
+/internal/
+
+# Rust
+/target/
+
+# pitcrew runtime data
+.pitcrew/worktrees/
+.pitcrew/logs/
+.pitcrew/*.db

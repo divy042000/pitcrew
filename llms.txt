@@ -12,7 +12,6 @@ Key facts:
 ## Docs
 
 - [README](https://github.com/divy042000/pitcrew/blob/main/README.md): what pitcrew is, how it works, FAQ, roadmap and glossary
-- [Implementation plan](https://github.com/divy042000/pitcrew/blob/main/docs/IMPLEMENTATION_PLAN.md): architecture, MCP tools, task-card schema, CLI flag mapping and task-by-task build order
 
 ## Optional
 

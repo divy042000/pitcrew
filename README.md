@@ -5,8 +5,8 @@ other AI coding CLIs build it in parallel, on the developer's own computer, with
 logged.**
 
 > **Status: design stage (December 2026).** pitcrew is not usable yet. No code has been
-> released. This README describes what pitcrew will do. The step-by-step build plan is in
-> [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+> released. This README describes what pitcrew will do; see the
+> [roadmap](#what-is-on-the-pitcrew-roadmap).
 
 ## Quick facts
 
@@ -189,7 +189,7 @@ ships as a single binary.
 
 ## What is the current status of pitcrew?
 
-pitcrew is at the design stage as of December 2026. The implementation plan is written and the
+pitcrew is at the design stage as of December 2026. The design is done and the
 supported CLIs have been checked. No code has been released yet, and pitcrew can't be installed
 yet.
 
