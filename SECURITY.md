@@ -13,6 +13,7 @@ You can expect an acknowledgement within 7 days.
 - A background worker writing outside its git worktree.
 - A worker getting more permission than the configuration allows.
 - Secrets ending up in logs or recorded fixtures.
+- Anything that lets another computer, or a web page, read the dashboard.
 
 ## Supported versions
 

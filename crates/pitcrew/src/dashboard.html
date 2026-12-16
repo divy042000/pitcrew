@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pitcrew</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #8884; padding: .3rem .6rem; text-align: left; vertical-align: top; }
+  #state { opacity: .7; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } }
+</style>
+<h1>pitcrew</h1>
+<p id="state">loading…</p>
+<h2>Waiting for you</h2><table id="inbox"></table>
+<h2>Jobs</h2><table id="jobs"></table>
+<h2>Workers</h2><table id="stats"></table>
+<h2>Organisation</h2><table id="org"></table>
+<script>
+const token = new URLSearchParams(location.search).get("token");
+function table(id, heads, rows) {
+  const t = document.getElementById(id);
+  t.textContent = "";
+  if (!rows.length) { t.insertRow().insertCell().textContent = "nothing yet"; return; }
+  const head = t.insertRow();
+  for (const h of heads) head.appendChild(document.createElement("th")).textContent = h;
+  // textContent only: card text and summaries come from models.
+  for (const row of rows) {
+    const tr = t.insertRow();
+    for (const v of row) tr.insertCell().textContent = v ?? "-";
+  }
+}
+async function refresh() {
+  const status = document.getElementById("state");
+  try {
+    const res = await fetch("/api/state", { headers: { "x-pitcrew-token": token } });
+    if (!res.ok) throw new Error(res.status);
+    const s = await res.json();
+    status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
+    table("inbox", ["Job", "Card", "Worker", "Risk", "Check"],
+      s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; ")]));
+    table("jobs", ["Card", "Worker", "Try", "Status", "Note"],
+      s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.status, j.note]));
+    table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
+      s.stats.map(r => [r.cli, r.model, r.difficulty, r.attempts, r.passed, r.accepted, r.tokens_per_accepted]));
+    table("org", ["Role", "Kind", "Staff", "Reports to"],
+      Object.entries(s.org).map(([name, r]) => [name, r.kind, r.staff.join(", "), r.reports_to]));
+  } catch (e) {
+    status.textContent = "Can't reach pitcrew: " + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</html>

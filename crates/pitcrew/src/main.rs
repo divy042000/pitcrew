@@ -5,6 +5,7 @@ use std::io::Write as _;
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use pitcrew::commands;
+use pitcrew::dashboard::Dashboard;
 use pitcrew_core::{Config, TaskCard};
 
 #[derive(Parser)]
@@ -45,6 +46,12 @@ enum Command {
     Pause,
     /// Let jobs start again.
     Resume,
+    /// Show the project on a local web page.
+    Dashboard {
+        /// Port on 127.0.0.1; 0 picks a free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -103,6 +110,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
+        Command::Dashboard { port } => {
+            let dashboard = Dashboard::bind(dir, port).await?;
+            writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
+            dashboard.serve().await?;
+        }
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,

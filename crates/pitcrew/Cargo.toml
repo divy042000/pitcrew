@@ -19,15 +19,17 @@ schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "io-std"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "io-std", "net"] }
 ulid = "3.0.0"
 rmcp = { version = "3.15.0", features = ["server", "transport-io", "macros"] }
 clap_complete = "4.6.12"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }
 rmcp = { version = "3.15.0", features = ["client"] }
 tempfile = "3.27.0"
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

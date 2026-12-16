@@ -28,6 +28,12 @@ files is medium.
 This guards the hub's tools. A hub that can run shell commands could also run `pitcrew apply`, so
 keep your hub's own permission prompts on.
 
+## Dashboard
+
+`pitcrew dashboard` prints an address to open in your browser. The page shows what waits for your
+approval, every job, how each worker has done, and your organisation chart. It can't change
+anything, and it stops when you stop the command.
+
 ## Ledger
 
 pitcrew records every attempt on your machine: the worker, model, card difficulty and risk, how it
