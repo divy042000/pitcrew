@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 - `pitcrew init`, `doctor`, `status`, `logs`, `config check`, `gc`, `completions` and `mcp`.
 - A usage limit pauses a job; it continues on the same worker and session after the reset.
 - A map of the files and tools each job used, under `.pitcrew/brain/jobs/`.
+- `[verify] fmt` and `lint`, run before a card's own commands.
 - A ledger of every attempt, and `pitcrew stats`: pass rate and tokens per accepted task.
 - `[verify] allow`: only listed commands are run to check a change, without a shell.
 

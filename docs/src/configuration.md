@@ -20,6 +20,9 @@ default = "edit"          # read_only or edit
 [verify]
 # Commands pitcrew may run to check a worker's change, by how they start.
 allow = ["cargo test", "cargo clippy"]
+# Run on every change first; a failure stops the checks.
+fmt = "cargo fmt --check"
+lint = "cargo clippy -- -D warnings"
 
 [logs]
 redact = false            # true: keep lengths, not prompt or output text

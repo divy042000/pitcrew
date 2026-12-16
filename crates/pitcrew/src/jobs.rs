@@ -78,6 +78,68 @@ pub struct CommandResult {
     pub tail: String,
 }
 
+impl CommandResult {
+    fn refused(command: &str, why: String) -> Self {
+        Self {
+            cmd: command.to_string(),
+            exit: None,
+            tail: why,
+        }
+    }
+}
+
+/// Runs one checked command in `dir`, without a shell.
+async fn run_command(
+    command: &str,
+    words: Vec<String>,
+    dir: &Path,
+    cancelled: watch::Receiver<bool>,
+) -> Result<CommandResult, JobError> {
+    let mut words = words.into_iter();
+    let name = words.next().unwrap_or_default();
+    let Some(program) = find_program(&name, dir) else {
+        let why = format!("`{name}` was not found on PATH");
+        return Ok(CommandResult::refused(command, why));
+    };
+    let spec = Spec {
+        program,
+        args: words.map(Into::into).collect(),
+        cwd: dir.to_path_buf(),
+        stdin: None,
+        timeout: COMMAND_TIMEOUT,
+        keep_env: Vec::new(),
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let done = process::run(spec, cancelled, |line| {
+        lines.push(line);
+        if lines.len() > TAIL_LINES {
+            lines.remove(0);
+        }
+    })
+    .await;
+    let done = match done {
+        Ok(done) => done,
+        Err(e) => {
+            return Ok(CommandResult::refused(
+                command,
+                format!("could not start: {e}"),
+            ));
+        }
+    };
+    let errors: Vec<&str> = done.stderr.lines().collect();
+    let kept = errors.len().saturating_sub(TAIL_LINES);
+    lines.extend(errors.into_iter().skip(kept).map(String::from));
+    let exit = match done.end {
+        End::Exited(code) => code,
+        End::TimedOut | End::Cancelled => None,
+    };
+    Ok(CommandResult {
+        cmd: command.to_string(),
+        exit,
+        tail: clip(&lines.join("\n"), SUMMARY_CHARS),
+    })
+}
+
 /// What the hub is told about a job. Never the full transcript.
 #[derive(Debug, Clone, Serialize)]
 pub struct JobResult {
@@ -652,8 +714,9 @@ impl JobManager {
         Ok(dir.join(format!("{id}.json")))
     }
 
-    /// Runs the card's commands in the worktree, stopping at nothing: the hub
-    /// sees every result.
+    /// Checks a change, cheapest first: the project's formatter, then its
+    /// linter, then the card's commands. A failed formatter or linter stops
+    /// there; the card's commands all run, so the hub sees every result.
     async fn accept(
         &self,
         card: &TaskCard,
@@ -661,70 +724,24 @@ impl JobManager {
         cancelled: watch::Receiver<bool>,
     ) -> Result<Vec<CommandResult>, JobError> {
         let mut results = Vec::new();
-        for command in card
-            .acceptance
-            .commands
-            .iter()
-            .filter(|c| !c.trim().is_empty())
-        {
-            let refused = |why: String| CommandResult {
-                cmd: command.clone(),
-                exit: None,
-                tail: why,
+        // These come from the user's own configuration, so need no allowing.
+        let project = [&self.config.verify.fmt, &self.config.verify.lint];
+        for command in project.into_iter().flatten() {
+            let result = match verify::words(command) {
+                Ok(words) => run_command(command, words, worktree, cancelled.clone()).await?,
+                Err(e) => CommandResult::refused(command, e.to_string()),
             };
-            let mut words = match verify::check(command, &self.config.verify.allow) {
-                Ok(words) => words.into_iter(),
-                Err(e) => {
-                    results.push(refused(e.to_string()));
-                    continue;
-                }
-            };
-            let name = words.next().unwrap_or_default();
-            let Some(program) = find_program(&name, worktree) else {
-                results.push(refused(format!("`{name}` was not found on PATH")));
-                continue;
-            };
-            let spec = Spec {
-                program,
-                args: words.map(Into::into).collect(),
-                cwd: worktree.to_path_buf(),
-                stdin: None,
-                timeout: COMMAND_TIMEOUT,
-                keep_env: Vec::new(),
-            };
-            let mut lines: Vec<String> = Vec::new();
-            let done = process::run(spec, cancelled.clone(), |line| {
-                lines.push(line);
-                if lines.len() > TAIL_LINES {
-                    lines.remove(0);
-                }
-            })
-            .await;
-            let done = match done {
-                Ok(done) => done,
-                Err(e) => {
-                    results.push(refused(format!("could not start: {e}")));
-                    continue;
-                }
-            };
-            lines.extend(
-                done.stderr
-                    .lines()
-                    .rev()
-                    .take(TAIL_LINES)
-                    .map(String::from)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev(),
-            );
-            let exit = match done.end {
-                End::Exited(code) => code,
-                End::TimedOut | End::Cancelled => None,
-            };
-            results.push(CommandResult {
-                cmd: command.clone(),
-                exit,
-                tail: clip(&lines.join("\n"), SUMMARY_CHARS),
+            let passed = result.exit == Some(0);
+            results.push(result);
+            if !passed {
+                return Ok(results);
+            }
+        }
+        let asked = card.acceptance.commands.iter();
+        for command in asked.filter(|c| !c.trim().is_empty()) {
+            results.push(match verify::check(command, &self.config.verify.allow) {
+                Ok(words) => run_command(command, words, worktree, cancelled.clone()).await?,
+                Err(e) => CommandResult::refused(command, e.to_string()),
             });
         }
         Ok(results)

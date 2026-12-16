@@ -285,3 +285,14 @@ async fn what_a_worker_touched_is_saved_in_the_brain() {
     assert!(map.files_changed.contains("out.txt"), "{map:?}");
     assert_eq!(map.tool_calls[0].tool, "read");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_formatter_stops_the_checks() {
+    let config = "[verify]\nallow = [\"git cat-file\"]\nfmt = \"git cat-file -e HEAD:absent.txt\"";
+    let (_dir, jobs) = project(config, vec![writer("codex")]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    assert_eq!(jobs.wait(id, WAIT).await.unwrap().status, JobStatus::Failed);
+    let checks = jobs.result(id).unwrap().acceptance;
+    assert_eq!(checks.len(), 1, "{checks:?}");
+}

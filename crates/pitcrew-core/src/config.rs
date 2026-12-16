@@ -137,6 +137,12 @@ pub struct Verify {
     /// How allowed commands start, for example `"cargo test"`. Empty allows none.
     #[serde(default)]
     pub allow: Vec<String>,
+    /// Formatter check run on every change, such as `"cargo fmt --check"`.
+    #[serde(default)]
+    pub fmt: Option<String>,
+    /// Linter run on every change, after the formatter.
+    #[serde(default)]
+    pub lint: Option<String>,
 }
 
 /// Log settings.
@@ -298,9 +304,13 @@ impl Config {
                 ));
             }
         }
-        for entry in &self.verify.allow {
-            if let Err(e) = crate::verify::words(entry) {
-                return invalid(format!("verify.allow: {e}"));
+        let allow = self.verify.allow.iter().map(|c| ("allow", c));
+        let checks = [("fmt", &self.verify.fmt), ("lint", &self.verify.lint)]
+            .into_iter()
+            .filter_map(|(key, c)| c.as_ref().map(|c| (key, c)));
+        for (key, command) in allow.chain(checks) {
+            if let Err(e) = crate::verify::words(command) {
+                return invalid(format!("verify.{key}: {e}"));
             }
         }
         for (key, list) in &self.routing.difficulty {
