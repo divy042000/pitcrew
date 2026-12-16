@@ -13,3 +13,4 @@ All notable changes to this project are documented here. The format follows
 - Documentation skeleton (mdBook).
 - Core types: task cards, job lifecycle, events and `pitcrew.toml` loading, and
   `pitcrew schema card|config`.
+- Job database (SQLite) and append-only run log.

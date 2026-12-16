@@ -9,6 +9,15 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+pitcrew-core = { workspace = true }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+ulid = { version = "3.0.0", features = ["serde"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
