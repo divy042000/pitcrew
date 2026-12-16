@@ -1,0 +1,264 @@
+//! The commands people type.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use pitcrew_core::config::BUILT_IN_CLIS;
+use pitcrew_core::{Config, LoadedConfig};
+use pitcrew_git::Repo;
+use pitcrew_runners::SignedIn;
+use pitcrew_runners::probe::probe_cli;
+use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
+use rmcp::ServiceExt as _;
+use ulid::Ulid;
+
+use crate::jobs::JobManager;
+use crate::mcp::HubServer;
+
+/// The config file name, at the top of the repository.
+pub const CONFIG_FILE: &str = "pitcrew.toml";
+
+/// Lines `init` makes sure `.gitignore` holds.
+const IGNORED: [&str; 4] = [
+    ".pitcrew/worktrees/",
+    ".pitcrew/logs/",
+    ".pitcrew/results/",
+    ".pitcrew/pitcrew.db*",
+];
+
+/// The repository containing `dir` and its configuration.
+fn open(dir: &Path) -> Result<(Repo, LoadedConfig)> {
+    let repo = Repo::discover(dir)?;
+    let path = repo.root().join(CONFIG_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    Ok((repo, Config::from_toml(&text)?))
+}
+
+/// The command that connects a hub to pitcrew.
+fn connect_command(hub: &str) -> &'static str {
+    match hub {
+        "codex" => "codex mcp add pitcrew -- pitcrew mcp",
+        "agy" => "agy mcp add pitcrew pitcrew mcp",
+        _ => "claude mcp add pitcrew -- pitcrew mcp",
+    }
+}
+
+/// Sets up pitcrew in a repository. Safe to run again.
+pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
+    let repo = Repo::discover(dir)?;
+    let root = repo.root();
+    for sub in ["cards", "decisions", "notes"] {
+        fs::create_dir_all(root.join(".pitcrew/brain").join(sub))?;
+    }
+    let config_path = root.join(CONFIG_FILE);
+    if !config_path.exists() {
+        let hub = hub.unwrap_or("claude");
+        let text = format!("config_version = 1\nhub = \"{hub}\"\n");
+        Config::from_toml(&text)?;
+        fs::write(&config_path, text)?;
+        writeln!(out, "wrote {CONFIG_FILE}")?;
+    }
+    let config = open(root)?.1.config;
+    if let Some(wanted) = hub.filter(|h| *h != config.hub) {
+        writeln!(
+            out,
+            "note: {CONFIG_FILE} already says hub = \"{}\"; edit it to use {wanted}",
+            config.hub
+        )?;
+    }
+
+    let ignore_path = root.join(".gitignore");
+    let mut ignore = fs::read_to_string(&ignore_path).unwrap_or_default();
+    let missing: Vec<&str> = IGNORED
+        .into_iter()
+        .filter(|line| !ignore.lines().any(|l| l.trim() == *line))
+        .collect();
+    if !missing.is_empty() {
+        if !ignore.is_empty() && !ignore.ends_with('\n') {
+            ignore.push('\n');
+        }
+        for line in &missing {
+            ignore.push_str(line);
+            ignore.push('\n');
+        }
+        fs::write(&ignore_path, ignore)?;
+        writeln!(out, "added pitcrew's working folders to .gitignore")?;
+    }
+    writeln!(
+        out,
+        "\nConnect your hub by running this once:\n\n    {}",
+        connect_command(&config.hub)
+    )?;
+    writeln!(out, "\nThen check the setup with: pitcrew doctor")?;
+    Ok(())
+}
+
+/// Workers this build can actually run. Real runners arrive with later releases.
+const RUNNERS_AVAILABLE: [&str; 0] = [];
+
+/// Checks git, the configuration and each CLI, with a fix for every problem.
+pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let mut problems = 0_u32;
+    let config = match open(dir) {
+        Ok((repo, loaded)) => {
+            writeln!(out, "ok    repository: {}", repo.root().display())?;
+            for warning in &loaded.warnings {
+                writeln!(out, "warn  {CONFIG_FILE}: {warning}")?;
+            }
+            loaded.config
+        }
+        Err(e) => {
+            writeln!(out, "FAIL  {e:#}")?;
+            problems += 1;
+            Config::default()
+        }
+    };
+    for cli in BUILT_IN_CLIS {
+        let settings = config.runner(cli);
+        let is_hub = cli == config.hub;
+        if !is_hub && settings.enabled != Some(true) {
+            writeln!(out, "off   {cli}: not used (turned off)")?;
+            continue;
+        }
+        let role = if is_hub { "hub" } else { "worker" };
+        let probe = probe_cli(cli, settings.path.as_deref()).await;
+        if !probe.installed {
+            writeln!(
+                out,
+                "FAIL  {cli} ({role}): not found; install it, set runners.{cli}.path, or turn it off"
+            )?;
+            problems += 1;
+            continue;
+        }
+        let version = probe.version.as_deref().unwrap_or("unknown version");
+        if probe.signed_in == SignedIn::No {
+            let fix = if cli == "codex" {
+                "run `codex login`"
+            } else {
+                "run `agy` and sign in"
+            };
+            writeln!(out, "FAIL  {cli} ({role}): {version}, not signed in; {fix}")?;
+            problems += 1;
+            continue;
+        }
+        let sign_in = match probe.signed_in {
+            SignedIn::Yes => "signed in",
+            _ => "sign-in not checked",
+        };
+        writeln!(out, "ok    {cli} ({role}): {version}, {sign_in}")?;
+        if !is_hub && !RUNNERS_AVAILABLE.contains(&cli) {
+            writeln!(
+                out,
+                "warn  {cli}: this version of pitcrew can't run it as a worker yet"
+            )?;
+        }
+    }
+    if problems > 0 {
+        bail!("{problems} problem(s) found");
+    }
+    Ok(())
+}
+
+/// Lists jobs.
+pub fn status(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let db = Repo::discover(dir)?.root().join(".pitcrew/pitcrew.db");
+    let jobs = if db.exists() {
+        Store::open(&db)?.list(&JobFilter::default())?
+    } else {
+        Vec::new()
+    };
+    if jobs.is_empty() {
+        writeln!(out, "no jobs yet")?;
+        return Ok(());
+    }
+    writeln!(out, "{:<26}  {:<12}  {:<8}  STATUS", "JOB", "CARD", "CLI")?;
+    for job in jobs {
+        writeln!(
+            out,
+            "{:<26}  {:<12}  {:<8}  {}",
+            job.id,
+            job.card_id,
+            job.cli,
+            job.status.as_str()
+        )?;
+    }
+    Ok(())
+}
+
+/// Prints log records as JSON lines.
+pub fn logs(
+    dir: &Path,
+    card: Option<String>,
+    job: Option<&str>,
+    out: &mut impl Write,
+) -> Result<()> {
+    let logs = Repo::discover(dir)?.root().join(".pitcrew/logs");
+    if !logs.exists() {
+        return Ok(());
+    }
+    let job_id = job
+        .map(|j| Ulid::from_string(j).with_context(|| format!("`{j}` is not a job id")))
+        .transpose()?;
+    let read = RunLog::open(&logs)?.read(&LogFilter {
+        job_id,
+        card_id: card,
+        since_ms: None,
+    })?;
+    for record in read.records {
+        writeln!(out, "{}", serde_json::to_string(&record)?)?;
+    }
+    if read.skipped > 0 {
+        writeln!(
+            std::io::stderr(),
+            "warning: skipped {} unreadable line(s)",
+            read.skipped
+        )?;
+    }
+    Ok(())
+}
+
+/// Checks `pitcrew.toml`.
+pub fn config_check(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (_, loaded) = open(dir)?;
+    for warning in &loaded.warnings {
+        writeln!(out, "warning: {warning}")?;
+    }
+    writeln!(out, "{CONFIG_FILE} is valid")?;
+    Ok(())
+}
+
+/// Removes finished jobs' worktrees older than `days`.
+pub fn gc(dir: &Path, days: u64, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    let manager = JobManager::open(repo, loaded.config, Vec::new())?;
+    let age = Duration::from_secs(days.saturating_mul(86_400));
+    let cutoff = now_ms().saturating_sub(u64::try_from(age.as_millis()).unwrap_or(u64::MAX));
+    let removed: Vec<PathBuf> = manager.gc(cutoff)?;
+    for path in &removed {
+        writeln!(out, "removed {}", path.display())?;
+    }
+    writeln!(out, "{} worktree(s) removed", removed.len())?;
+    Ok(())
+}
+
+/// Serves the hub tools on standard input and output until the hub leaves.
+pub async fn mcp(dir: &Path) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    for warning in &loaded.warnings {
+        // Standard output carries the protocol, so messages go to stderr.
+        writeln!(std::io::stderr(), "warning: {warning}")?;
+    }
+    let jobs = JobManager::open(repo, loaded.config, Vec::new())?;
+    let service = HubServer::new(jobs)
+        .serve((tokio::io::stdin(), tokio::io::stdout()))
+        .await?;
+    service.waiting().await?;
+    Ok(())
+}

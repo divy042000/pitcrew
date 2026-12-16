@@ -5,6 +5,7 @@
 //! credential files; each CLI signs itself in.
 
 mod fake;
+pub mod probe;
 pub mod process;
 mod runner;
 

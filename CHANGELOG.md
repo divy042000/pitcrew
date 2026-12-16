@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows
 - Runner interface, process-tree control and a fake runner for tests.
 - Job manager: queueing, worktrees, acceptance commands and short job results.
 - MCP server with the hub tools.
+- `pitcrew init`, `doctor`, `status`, `logs`, `config check`, `gc`, `completions` and `mcp`.
 
 ### Fixed
 

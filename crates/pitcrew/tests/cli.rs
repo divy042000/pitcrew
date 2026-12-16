@@ -1,0 +1,109 @@
+//! The program as a user runs it. No real AI CLI is started.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pitcrew"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    dir
+}
+
+#[test]
+fn init_is_safe_to_repeat_and_names_the_right_hub_command() {
+    let dir = repo();
+    fs::write(dir.path().join(".gitignore"), "target/").unwrap();
+    let first = run(dir.path(), &["init", "--hub", "codex"]);
+    assert!(first.status.success(), "{}", text(&first));
+    assert!(text(&first).contains("codex mcp add pitcrew -- pitcrew mcp"));
+    let ignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+    assert!(
+        ignore.starts_with("target/\n.pitcrew/worktrees/\n"),
+        "{ignore}"
+    );
+    let config = fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap();
+
+    let again = run(dir.path(), &["init", "--hub", "agy"]);
+    assert!(
+        text(&again).contains("already says hub = \"codex\""),
+        "{}",
+        text(&again)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".gitignore")).unwrap(),
+        ignore
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn status_logs_gc_and_config_check_work_on_a_new_project() {
+    let dir = repo();
+    assert!(text(&run(dir.path(), &["status"])).contains("no jobs yet"));
+    assert!(run(dir.path(), &["logs"]).status.success());
+    assert!(text(&run(dir.path(), &["gc"])).contains("0 worktree(s) removed"));
+    assert!(text(&run(dir.path(), &["config", "check"])).contains("is valid"));
+    fs::write(dir.path().join("pitcrew.toml"), "hub = \"vim\"").unwrap();
+    let bad = run(dir.path(), &["config", "check"]);
+    assert!(!bad.status.success());
+    assert!(
+        text(&bad).contains("claude, codex or agy"),
+        "{}",
+        text(&bad)
+    );
+}
+
+#[test]
+fn doctor_fails_with_a_fix_when_a_cli_is_missing() {
+    let dir = repo();
+    let config = "[runners.claude]\npath = \"nope\"\n[runners.codex]\npath = \"nope\"\n[runners.agy]\npath = \"nope\"";
+    fs::write(dir.path().join("pitcrew.toml"), config).unwrap();
+    let out = run(dir.path(), &["doctor"]);
+    assert!(!out.status.success());
+    let text = text(&out);
+    assert!(
+        text.contains("FAIL  claude (hub): not found; install it"),
+        "{text}"
+    );
+    assert!(text.contains("3 problem(s) found"), "{text}");
+}
+
+#[test]
+fn outside_a_repository_the_error_says_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run(dir.path(), &["init"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("git init"), "{}", text(&out));
+}

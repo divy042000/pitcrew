@@ -1,5 +1,11 @@
 # Install
 
-> **Status:** not available yet. This page is a placeholder while pitcrew is being built.
+> **Status:** there is no release yet, and pitcrew can't run a real worker CLI yet. Building from
+> source is only useful if you want to help develop it.
 
-pitcrew has no release yet. The plan is `cargo install pitcrew` and prebuilt binaries.
+You need git and a Rust toolchain.
+
+```console
+$ git clone https://github.com/divy042000/pitcrew.git
+$ cargo install --path pitcrew/crates/pitcrew
+```

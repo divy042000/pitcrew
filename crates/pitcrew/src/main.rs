@@ -2,7 +2,9 @@
 
 use std::io::Write as _;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
+use clap_complete::Shell;
+use pitcrew::commands;
 use pitcrew_core::{Config, TaskCard};
 
 #[derive(Parser)]
@@ -14,11 +16,54 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Set up pitcrew in this repository.
+    Init {
+        /// The CLI you will talk to.
+        #[arg(long, value_parser = ["claude", "codex", "agy"])]
+        hub: Option<String>,
+    },
+    /// Check git, the configuration and each CLI.
+    Doctor,
+    /// List jobs.
+    Status,
+    /// Print the run log as JSON lines.
+    Logs {
+        /// Only this card.
+        #[arg(long)]
+        card: Option<String>,
+        /// Only this job.
+        #[arg(long)]
+        job: Option<String>,
+    },
+    /// Work with `pitcrew.toml`.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+    /// Remove the worktrees of finished jobs.
+    Gc {
+        /// Keep those that ended within this many days.
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+    },
+    /// Serve the hub tools over MCP (your hub runs this).
+    Mcp,
     /// Print the JSON Schema of a pitcrew file format.
     Schema {
         /// Which format.
         what: Format,
     },
+    /// Print shell completions.
+    Completions {
+        /// Which shell.
+        shell: Shell,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Check the file and explain any problem.
+    Check,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -29,19 +74,32 @@ enum Format {
     Config,
 }
 
-fn main() -> anyhow::Result<()> {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let dir = std::env::current_dir()?;
+    let mut out = std::io::stdout();
     match cli.command {
+        Command::Init { hub } => commands::init(&dir, hub.as_deref(), &mut out)?,
+        Command::Doctor => commands::doctor(&dir, &mut out).await?,
+        Command::Status => commands::status(&dir, &mut out)?,
+        Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
+        Command::Config {
+            action: ConfigAction::Check,
+        } => {
+            commands::config_check(&dir, &mut out)?;
+        }
+        Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
+        Command::Mcp => commands::mcp(&dir).await?,
         Command::Schema { what } => {
             let schema = match what {
                 Format::Card => schemars::schema_for!(TaskCard),
                 Format::Config => schemars::schema_for!(Config),
             };
-            writeln!(
-                std::io::stdout(),
-                "{}",
-                serde_json::to_string_pretty(&schema)?
-            )?;
+            writeln!(out, "{}", serde_json::to_string_pretty(&schema)?)?;
+        }
+        Command::Completions { shell } => {
+            clap_complete::generate(shell, &mut Cli::command(), "pitcrew", &mut out);
         }
     }
     Ok(())

@@ -4,9 +4,9 @@
 other AI coding CLIs build it in parallel, on the developer's own computer, with every step
 logged.**
 
-> **Status: design stage (December 2026).** pitcrew is not usable yet. No code has been
-> released. This README describes what pitcrew will do; see the
-> [roadmap](#what-is-on-the-pitcrew-roadmap).
+> **Status: early development (December 2026).** pitcrew can't run a real worker CLI yet and
+> has no release. The setup commands, job engine and hub tools are built and tested against a
+> fake worker. See the [roadmap](#what-is-on-the-pitcrew-roadmap).
 
 ## Quick facts
 
@@ -18,7 +18,7 @@ logged.**
 | **Written in** | Rust, shipped as a single binary |
 | **Runs on** | The developer's own computer: Windows, Linux and macOS |
 | **Licence** | MIT OR Apache-2.0 |
-| **Status** | Design stage, no release yet |
+| **Status** | Early development, no release yet |
 | **Repository** | https://github.com/divy042000/pitcrew |
 
 ## Spoken summary (about 30 seconds)
@@ -29,7 +29,7 @@ usual. That assistant writes the plan and splits it into small tasks. pitcrew th
 tasks to your other assistants, which work on them at the same time, each in its own copy of
 the project. A different assistant reviews each result before it's merged. Every step is
 logged. The goal is to get more done with the subscriptions you already pay for, and to use
-the expensive models only where they matter. pitcrew is at the design stage and isn't usable
+the expensive models only where they matter. pitcrew is in early development and isn't usable
 yet.
 
 ---
@@ -189,13 +189,13 @@ ships as a single binary.
 
 ## What is the current status of pitcrew?
 
-pitcrew is at the design stage as of December 2026. The design is done and the
-supported CLIs have been checked. No code has been released yet, and pitcrew can't be installed
-yet.
+pitcrew is in early development as of December 2026. The task card format, configuration, job
+engine, git worktree handling, hub tools and setup commands are built and tested against a fake
+worker. It can't run a real worker CLI yet, and there is no release.
 
 ## How do I install pitcrew?
 
-pitcrew can't be installed yet. Once v0.1 is released, it is expected to install with
+pitcrew has no release yet. Once v0.1 is released, it is expected to install with
 `cargo install pitcrew`, followed by `pitcrew init` inside a project.
 
 ## What is on the pitcrew roadmap?

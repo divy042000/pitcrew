@@ -623,6 +623,26 @@ impl JobManager {
         })
     }
 
+    /// Removes the worktrees of jobs that ended before `cutoff_ms` without
+    /// leaving work to apply. Successful jobs not yet applied are kept.
+    pub fn gc(&self, cutoff_ms: u64) -> Result<Vec<PathBuf>, JobError> {
+        let mut removed = Vec::new();
+        for job in self.store.list(&JobFilter::default())? {
+            let done = matches!(
+                job.status,
+                JobStatus::Failed | JobStatus::Cancelled | JobStatus::Rejected | JobStatus::Merged
+            );
+            if !done || job.ended_ms.is_none_or(|t| t > cutoff_ms) {
+                continue;
+            }
+            if let Some(wt) = self.worktree_of(&job) {
+                self.repo.remove(&wt)?;
+                removed.push(wt.path);
+            }
+        }
+        Ok(removed)
+    }
+
     /// Merges a successful job into the user's branch and removes its worktree.
     /// Calling this is the hub's approval.
     pub fn apply(&self, id: Ulid) -> Result<(), JobError> {
