@@ -18,17 +18,18 @@ use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
 use crate::inbox;
-use crate::jobs::{Approver, JobManager};
+use crate::jobs::{Approver, JobManager, PAUSE_FILE};
 use crate::mcp::HubServer;
 
 /// The config file name, at the top of the repository.
 pub const CONFIG_FILE: &str = "pitcrew.toml";
 
 /// Lines `init` makes sure `.gitignore` holds.
-const IGNORED: [&str; 4] = [
+const IGNORED: [&str; 5] = [
     ".pitcrew/worktrees/",
     ".pitcrew/logs/",
     ".pitcrew/results/",
+    ".pitcrew/paused",
     ".pitcrew/pitcrew.db*",
 ];
 
@@ -349,6 +350,27 @@ pub fn digest(dir: &Path, hours: u64, out: &mut impl Write) -> Result<()> {
     let now = now_ms();
     let since = now.saturating_sub(hours.saturating_mul(3_600_000));
     write!(out, "{}", inbox::digest(&all_jobs(dir)?, since, now))?;
+    Ok(())
+}
+
+/// Stops new jobs from starting, or lets them start again.
+pub fn set_paused(dir: &Path, paused: bool, out: &mut impl Write) -> Result<()> {
+    let file = Repo::discover(dir)?.root().join(PAUSE_FILE);
+    if paused {
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&file, "")?;
+        writeln!(out, "paused: no new job will start; running jobs carry on")?;
+    } else {
+        match fs::remove_file(&file) {
+            Ok(()) => writeln!(out, "resumed")?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                writeln!(out, "not paused")?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
     Ok(())
 }
 

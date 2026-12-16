@@ -24,6 +24,10 @@ use ulid::Ulid;
 
 use crate::map::ExplorationMap;
 
+/// While this file exists, no job starts.
+pub const PAUSE_FILE: &str = ".pitcrew/paused";
+/// How often a waiting job looks for the pause file.
+const PAUSE_CHECK: Duration = Duration::from_millis(200);
 /// Longest a worker may run.
 const WORKER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Longest one acceptance command may run.
@@ -544,6 +548,13 @@ impl JobManager {
             .cloned()
             .ok_or_else(|| JobError::Runner(format!("no slot for `{cli}`")))?;
         loop {
+            // `pitcrew pause` stops new work; running jobs carry on.
+            if self.repo.root().join(PAUSE_FILE).exists() {
+                tokio::select! {
+                    () = tokio::time::sleep(PAUSE_CHECK) => continue,
+                    Ok(_) = cancelled.wait_for(|c| *c) => return Ok(None),
+                }
+            }
             if let Some(until) = self.limited_until(cli) {
                 let wait = Duration::from_millis(until.saturating_sub(now_ms()));
                 tokio::select! {
@@ -854,7 +865,12 @@ impl JobManager {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             let job = self.store.get(id)?;
-            let busy = matches!(job.status, JobStatus::Queued | JobStatus::Running);
+            // A job that has ended may still be writing its ledger and log.
+            let busy = match job.status {
+                JobStatus::Queued | JobStatus::Running => true,
+                JobStatus::Paused => false,
+                _ => self.active().contains_key(&id),
+            };
             if !busy || tokio::time::Instant::now() >= deadline {
                 return Ok(job);
             }

@@ -43,4 +43,32 @@ with an entry in `verify.allow`. `"cargo test"` allows `cargo test -p core`, but
 The list limits what a card can ask for. It is not a sandbox: see
 [Vendor terms and safety](terms-and-safety.md).
 
+## Organisation
+
+You can name your own roles and give each a list of `cli:model` choices, most preferred first.
+`config check` validates the chart. **pitcrew does not route work by it yet**: you still choose the
+worker when you delegate.
+
+```toml
+[org.cto]
+kind = "principal"        # principal, manager, lead, engineer, qa or reviewer
+staff = ["claude:opus"]
+
+[org.lead]
+kind = "lead"
+staff = ["codex:your-model"]
+reports_to = "cto"
+
+[org.sde1]
+kind = "engineer"
+staff = ["agy:your-model", "codex:your-small-model"]
+reports_to = "lead"
+escalate_to = "sde2"
+
+[org.sde2]
+kind = "engineer"
+staff = ["agy:your-strong-model"]
+reports_to = "lead"
+```
+
 The `[routing]` section is read but not used until automatic routing is built.

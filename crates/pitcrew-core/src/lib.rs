@@ -7,6 +7,7 @@ pub mod config;
 pub mod event;
 pub mod job;
 pub mod ledger;
+pub mod org;
 pub mod risk;
 pub mod verify;
 

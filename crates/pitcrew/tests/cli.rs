@@ -74,6 +74,9 @@ fn status_logs_gc_and_config_check_work_on_a_new_project() {
     assert!(text(&run(dir.path(), &["status"])).contains("no jobs yet"));
     assert!(text(&run(dir.path(), &["stats"])).contains("no finished attempts yet"));
     assert!(text(&run(dir.path(), &["inbox"])).contains("nothing is waiting"));
+    assert!(text(&run(dir.path(), &["pause"])).contains("paused"));
+    assert!(text(&run(dir.path(), &["resume"])).contains("resumed"));
+    assert!(text(&run(dir.path(), &["resume"])).contains("not paused"));
     assert!(text(&run(dir.path(), &["digest"])).contains("waiting for approval: 0"));
     let bad = run(dir.path(), &["apply", "nonsense"]);
     assert!(text(&bad).contains("not a job id"), "{}", text(&bad));

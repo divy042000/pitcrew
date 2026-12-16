@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::Difficulty;
 use crate::event::Permission;
+use crate::org::Role;
 
 /// The configuration format this version understands.
 pub const CONFIG_VERSION: u32 = 1;
@@ -192,6 +193,9 @@ pub struct Config {
     /// What only a person may change.
     #[serde(default)]
     pub charter: Charter,
+    /// Roles by name, each staffed with CLIs and models.
+    #[serde(default)]
+    pub org: BTreeMap<String, Role>,
 }
 
 fn default_version() -> u32 {
@@ -213,6 +217,7 @@ impl Default for Config {
             logs: Logs::default(),
             verify: Verify::default(),
             charter: Charter::default(),
+            org: BTreeMap::new(),
         }
     }
 }
@@ -247,6 +252,7 @@ impl Config {
             warnings.push(format!("unknown setting `{path}` is ignored"));
         })?;
         config.validate()?;
+        warnings.extend(config.check_org()?);
         Ok(LoadedConfig { config, warnings })
     }
 
@@ -289,6 +295,13 @@ impl Config {
                 .map(|c| RoutePick::Cli((*c).into()))
                 .collect(),
         }
+    }
+
+    fn check_org(&self) -> Result<Vec<String>, ConfigError> {
+        let known = |cli: &str| BUILT_IN_CLIS.contains(&cli) || self.runners.contains_key(cli);
+        // Claude as a worker is opt-in, whichever CLI is the hub.
+        let works = |cli: &str| self.runner(cli).enabled == Some(true);
+        crate::org::check(&self.org, known, works).map_err(ConfigError::Invalid)
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -397,6 +410,18 @@ mod tests {
             c.route(Difficulty::Architectural),
             [RoutePick::Cli("hub".into())]
         );
+    }
+
+    #[test]
+    fn an_org_chart_is_read_and_checked() {
+        let org = "[org.cto]\nkind = \"principal\"\nstaff = [\"claude:opus\"]\n\
+                   [org.lead]\nkind = \"lead\"\nstaff = [\"codex:mid\"]\nreports_to = \"cto\"\n\
+                   [org.sde1]\nkind = \"engineer\"\nstaff = [\"agy:flash\"]\nreports_to = \"lead\"\n";
+        let loaded = Config::from_toml(org).unwrap();
+        assert_eq!(loaded.config.org.len(), 3);
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+        let bad = org.replace("agy:flash", "claude:haiku");
+        assert!(error(&bad).contains("turn it on"));
     }
 
     #[test]

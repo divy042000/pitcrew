@@ -363,3 +363,16 @@ async fn changing_a_forbidden_file_fails_the_job() {
     let summary = jobs.result(id).unwrap().summary.unwrap();
     assert!(summary.contains("not to change: out.txt"), "{summary}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_job_starts_while_pitcrew_is_paused() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    let flag = dir.path().join(".pitcrew/paused");
+    fs::write(&flag, "").unwrap();
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    let held = jobs.wait(id, Duration::from_millis(600)).await.unwrap();
+    assert_eq!(held.status, JobStatus::Queued);
+    fs::remove_file(flag).unwrap();
+    until(&jobs, id, JobStatus::Succeeded).await;
+}

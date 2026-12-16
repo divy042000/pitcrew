@@ -41,6 +41,10 @@ enum Command {
         #[arg(long, default_value_t = 24)]
         hours: u64,
     },
+    /// Stop new jobs from starting.
+    Pause,
+    /// Let jobs start again.
+    Resume,
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -99,6 +103,8 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
+        Command::Pause => commands::set_paused(&dir, true, &mut out)?,
+        Command::Resume => commands::set_paused(&dir, false, &mut out)?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
         Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
