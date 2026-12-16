@@ -28,6 +28,29 @@ expression: shapes
           },
           "type": "object"
         },
+        "Contract": {
+          "description": "An interface fixed before coding, so that cards done side by side fit.",
+          "properties": {
+            "kind": {
+              "description": "What it is, such as `function`, `http` or `data`.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name, such as `orders::list` or `GET /orders`.",
+              "type": "string"
+            },
+            "shape": {
+              "description": "The exact signature or shape.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "shape"
+          ],
+          "type": "object"
+        },
         "Difficulty": {
           "description": "How hard a task is. The router uses it to pick a worker.",
           "oneOf": [
@@ -108,6 +131,14 @@ expression: shapes
           },
           "type": "array"
         },
+        "contracts": {
+          "default": [],
+          "description": "Interfaces this card provides or relies on.",
+          "items": {
+            "$ref": "#/$defs/Contract"
+          },
+          "type": "array"
+        },
         "depends_on": {
           "default": [],
           "description": "Ids of cards that must be merged first.",
@@ -119,6 +150,14 @@ expression: shapes
         "difficulty": {
           "$ref": "#/$defs/Difficulty",
           "description": "How hard the task is."
+        },
+        "do_not_change": {
+          "default": [],
+          "description": "Files and folders the worker must not change.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "files_in_scope": {
           "default": [],

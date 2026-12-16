@@ -10,7 +10,7 @@ pub mod ledger;
 pub mod risk;
 pub mod verify;
 
-pub use card::{Acceptance, CardError, Difficulty, Risk, Target, TaskCard};
+pub use card::{Acceptance, CardError, Contract, Difficulty, Risk, Target, TaskCard};
 pub use config::{Config, ConfigError, LoadedConfig, RoutePick, RunnerConfig, Verify};
 pub use event::{ErrorCode, Event, Permission, Usage};
 pub use job::{Job, JobStatus, TransitionError};

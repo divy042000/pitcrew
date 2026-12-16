@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use pitcrew_core::risk::{Change, classify};
+use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
 use pitcrew_core::{
     Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Risk, TaskCard, Usage,
@@ -702,6 +702,17 @@ impl JobManager {
             .into_iter()
             .map(|(path, deleted)| Change { path, deleted })
             .collect();
+        let touched: Vec<&str> = changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .filter(|path| card.do_not_change.iter().any(|e| is_within(path, e)))
+            .collect();
+        let forbidden = (!touched.is_empty()).then(|| {
+            format!(
+                "changed files the card says not to change: {}",
+                touched.join(", ")
+            )
+        });
         let (rated, reasons) = classify(&changes, &self.config.charter.protected);
         let rated = rated.max(card.risk);
         let results = self.accept(card, &worktree.path, cancelled.clone()).await?;
@@ -714,7 +725,7 @@ impl JobManager {
         }
         let status = if *cancelled.borrow() {
             JobStatus::Cancelled
-        } else if results.iter().all(|r| r.exit == Some(0)) {
+        } else if forbidden.is_none() && results.iter().all(|r| r.exit == Some(0)) {
             JobStatus::Succeeded
         } else {
             JobStatus::Failed
@@ -729,7 +740,9 @@ impl JobManager {
             j.risk_reasons = reasons;
             j.session_id = outcome.session_id;
             j.usage = outcome.usage;
-            j.summary = outcome.final_text.map(|t| clip(&t, SUMMARY_CHARS));
+            j.summary = forbidden
+                .or(outcome.final_text)
+                .map(|t| clip(&t, SUMMARY_CHARS));
         })
     }
 
@@ -796,6 +809,16 @@ impl JobManager {
             "Files in scope (change others only if you must, and say so):",
             &card.files_in_scope,
         );
+        section(
+            "Do not change these; a change to them fails the task:",
+            &card.do_not_change,
+        );
+        let contracts: Vec<String> = card
+            .contracts
+            .iter()
+            .map(|c| format!("{} {}: {}", c.kind, c.name, c.shape))
+            .collect();
+        section("Keep these interfaces exactly:", &contracts);
         let conventions = "conventions.md".to_string();
         for reference in std::iter::once(&conventions).chain(&card.context_refs) {
             if let Some(text) = self.brain_text(reference) {

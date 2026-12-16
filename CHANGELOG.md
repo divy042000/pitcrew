@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows
 - `pitcrew inbox`, `apply` and `digest`, and the `inbox_list` hub tool.
 - Every change is rated for risk from the files it touches; a high-risk one can only be merged with `pitcrew apply`, not by the hub. `[charter] protected` adds your own.
 - `[verify] full`: a change is merged only if the whole suite passes on the merged result.
+- Cards can fix `contracts` and list `do_not_change` paths; touching one fails the job.
 - A ledger of every attempt, and `pitcrew stats`: pass rate and tokens per accepted task.
 - `[verify] allow`: only listed commands are run to check a change, without a shell.
 

@@ -62,6 +62,8 @@ pub fn card(id: &str, command: &str) -> TaskCard {
         risk: Risk::Low,
         depends_on: vec![],
         target: None,
+        contracts: vec![],
+        do_not_change: vec![],
     }
 }
 

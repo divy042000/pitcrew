@@ -20,6 +20,14 @@ expression: "schemars::schema_for!(TaskCard)"
         "type": "string"
       }
     },
+    "contracts": {
+      "description": "Interfaces this card provides or relies on.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Contract"
+      }
+    },
     "depends_on": {
       "description": "Ids of cards that must be merged first.",
       "type": "array",
@@ -31,6 +39,14 @@ expression: "schemars::schema_for!(TaskCard)"
     "difficulty": {
       "description": "How hard the task is.",
       "$ref": "#/$defs/Difficulty"
+    },
+    "do_not_change": {
+      "description": "Files and folders the worker must not change.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
     },
     "files_in_scope": {
       "description": "Files the worker is expected to change.",
@@ -99,6 +115,29 @@ expression: "schemars::schema_for!(TaskCard)"
           }
         }
       }
+    },
+    "Contract": {
+      "description": "An interface fixed before coding, so that cards done side by side fit.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "What it is, such as `function`, `http` or `data`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, such as `orders::list` or `GET /orders`.",
+          "type": "string"
+        },
+        "shape": {
+          "description": "The exact signature or shape.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "shape"
+      ]
     },
     "Difficulty": {
       "description": "How hard a task is. The router uses it to pick a worker.",

@@ -351,3 +351,15 @@ async fn a_change_that_passes_the_full_suite_is_merged() {
     jobs.apply(id, Approver::Hub).await.unwrap();
     assert!(dir.path().join("out.txt").exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changing_a_forbidden_file_fails_the_job() {
+    let (_dir, jobs) = project("", vec![writer("codex")]);
+    let mut forbidding = card("C-1", CHECK);
+    forbidding.do_not_change = vec!["out.txt".into()];
+    jobs.create_card(&forbidding).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    assert_eq!(jobs.wait(id, WAIT).await.unwrap().status, JobStatus::Failed);
+    let summary = jobs.result(id).unwrap().summary.unwrap();
+    assert!(summary.contains("not to change: out.txt"), "{summary}");
+}

@@ -35,6 +35,17 @@ pub enum Risk {
     High,
 }
 
+/// An interface fixed before coding, so that cards done side by side fit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Contract {
+    /// What it is, such as `function`, `http` or `data`.
+    pub kind: String,
+    /// Its name, such as `orders::list` or `GET /orders`.
+    pub name: String,
+    /// The exact signature or shape.
+    pub shape: String,
+}
+
 /// What must be true for a card to be done.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Acceptance {
@@ -84,6 +95,12 @@ pub struct TaskCard {
     /// Forces a worker; the router decides when absent.
     #[serde(default)]
     pub target: Option<Target>,
+    /// Interfaces this card provides or relies on.
+    #[serde(default)]
+    pub contracts: Vec<Contract>,
+    /// Files and folders the worker must not change.
+    #[serde(default)]
+    pub do_not_change: Vec<String>,
 }
 
 /// Why a card was rejected.
@@ -166,6 +183,8 @@ mod tests {
             risk: Risk::Low,
             depends_on: vec![],
             target: None,
+            contracts: vec![],
+            do_not_change: vec![],
         }
     }
 

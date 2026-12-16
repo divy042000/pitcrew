@@ -49,15 +49,20 @@ pub struct Change {
     pub deleted: bool,
 }
 
+/// Whether `path` is `entry` or inside the folder `entry`, ignoring case.
+#[must_use]
+pub fn is_within(path: &str, entry: &str) -> bool {
+    let entry = entry.trim_end_matches('/').to_ascii_lowercase();
+    path.to_ascii_lowercase()
+        .strip_prefix(&entry)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Why one file makes a change high risk, if it does.
 fn alarm(change: &Change, protected: &[String]) -> Option<String> {
     let path = change.path.to_ascii_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
-    let guarded = protected.iter().any(|p| {
-        let p = p.trim_end_matches('/').to_ascii_lowercase();
-        path.strip_prefix(&p)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    });
+    let guarded = protected.iter().any(|p| is_within(&path, p));
     let reason = if guarded {
         "is protected"
     } else if change.deleted {
