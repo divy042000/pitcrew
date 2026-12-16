@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"[permissions]\\ndefault = \\\"full\\\"\")"
+---
+pitcrew.toml: permissions.default can't be "full"; use read_only or edit

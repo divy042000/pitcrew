@@ -1,1 +1,13 @@
 //! Core types for pitcrew: task cards, jobs, events and configuration.
+//!
+//! This crate does no I/O.
+
+pub mod card;
+pub mod config;
+pub mod event;
+pub mod job;
+
+pub use card::{Acceptance, CardError, Difficulty, Risk, Target, TaskCard};
+pub use config::{Config, ConfigError, LoadedConfig, RoutePick, RunnerConfig};
+pub use event::{ErrorCode, Event, Permission, Usage};
+pub use job::{Job, JobStatus, TransitionError};

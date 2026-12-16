@@ -1,11 +1,48 @@
-//! The `pitcrew` command-line program. It has no commands yet.
+//! The `pitcrew` command-line program.
 
 use std::io::Write as _;
 
-fn main() -> std::io::Result<()> {
-    writeln!(
-        std::io::stdout(),
-        "pitcrew {} (early development, no commands yet)",
-        env!("CARGO_PKG_VERSION")
-    )
+use clap::{Parser, Subcommand, ValueEnum};
+use pitcrew_core::{Config, TaskCard};
+
+#[derive(Parser)]
+#[command(version, about, arg_required_else_help = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print the JSON Schema of a pitcrew file format.
+    Schema {
+        /// Which format.
+        what: Format,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    /// A task card.
+    Card,
+    /// `pitcrew.toml`.
+    Config,
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Schema { what } => {
+            let schema = match what {
+                Format::Card => schemars::schema_for!(TaskCard),
+                Format::Config => schemars::schema_for!(Config),
+            };
+            writeln!(
+                std::io::stdout(),
+                "{}",
+                serde_json::to_string_pretty(&schema)?
+            )?;
+        }
+    }
+    Ok(())
 }

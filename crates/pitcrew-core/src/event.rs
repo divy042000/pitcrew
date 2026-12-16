@@ -1,0 +1,154 @@
+//! What a worker reports while it runs, in one format for every CLI.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// How much a worker may do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// Read and plan only.
+    ReadOnly,
+    /// Edit files in the worktree.
+    #[default]
+    Edit,
+    /// No permission checks. Needs `allow_full` in the configuration.
+    Full,
+}
+
+/// Why a run failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// The CLI isn't installed or isn't on PATH.
+    CliMissing,
+    /// The CLI is older than pitcrew supports.
+    CliVersionUnsupported,
+    /// The CLI isn't signed in.
+    AuthRequired,
+    /// A short-term usage limit was hit.
+    RateLimited,
+    /// The allowance is used up until a later date.
+    QuotaExhausted,
+    /// The time limit passed.
+    Timeout,
+    /// The job was cancelled.
+    Cancelled,
+    /// The CLI failed for another reason.
+    CliError,
+    /// pitcrew couldn't understand the CLI's output.
+    ParseError,
+}
+
+impl ErrorCode {
+    /// Whether another worker could succeed where this one failed.
+    #[must_use]
+    pub fn should_fail_over(self) -> bool {
+        matches!(
+            self,
+            Self::CliMissing
+                | Self::CliVersionUnsupported
+                | Self::AuthRequired
+                | Self::RateLimited
+                | Self::QuotaExhausted
+        )
+    }
+}
+
+/// Resources a run used. A field is absent when the CLI doesn't report it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Usage {
+    /// Input tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    /// Output tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    /// Input tokens served from a cache.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    /// Price at API rates. On a subscription this is not a charge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd_estimate: Option<f64>,
+    /// Wall-clock time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+/// One thing that happened during a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Event {
+    /// The CLI started a session.
+    Started {
+        /// The CLI's own session id, used to resume.
+        session_id: Option<String>,
+        /// Model in use.
+        model: Option<String>,
+    },
+    /// Text from the model.
+    Message {
+        /// The text.
+        text: String,
+    },
+    /// The model asked to use a tool.
+    ToolCall {
+        /// Tool name.
+        tool: String,
+        /// Tool input.
+        input: Value,
+    },
+    /// A file was created, edited or deleted.
+    FileChange {
+        /// Path relative to the worktree.
+        path: String,
+    },
+    /// Resources used so far. The last one wins.
+    Usage(Usage),
+    /// The CLI hit a usage limit.
+    RateLimited {
+        /// When the limit resets, if the CLI says.
+        resets_at: Option<String>,
+        /// The CLI's message.
+        message: String,
+    },
+    /// A line pitcrew didn't recognise, kept as it was.
+    Raw {
+        /// The original line.
+        line: String,
+    },
+    /// The run finished successfully. Always the last event.
+    Completed {
+        /// The model's final answer.
+        text: String,
+    },
+    /// The run failed. Always the last event.
+    Failed {
+        /// Kind of failure.
+        code: ErrorCode,
+        /// Human-readable detail.
+        message: String,
+    },
+}
+
+impl Event {
+    /// Whether nothing can follow this event.
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Completed { .. } | Self::Failed { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_have_a_type_and_data_envelope() {
+        let e = Event::Message { text: "hi".into() };
+        let json = serde_json::to_string(&e).unwrap();
+        assert_eq!(json, r#"{"type":"message","data":{"text":"hi"}}"#);
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), e);
+    }
+}

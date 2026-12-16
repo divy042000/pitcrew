@@ -1,0 +1,169 @@
+---
+source: crates/pitcrew-core/src/card.rs
+expression: "schemars::schema_for!(TaskCard)"
+---
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TaskCard",
+  "description": "One small, self-contained piece of work.",
+  "type": "object",
+  "properties": {
+    "acceptance": {
+      "description": "How to tell the card is done.",
+      "$ref": "#/$defs/Acceptance"
+    },
+    "context_refs": {
+      "description": "Paths in the brain with background, such as `prd.md#orders-api`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "depends_on": {
+      "description": "Ids of cards that must be merged first.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "difficulty": {
+      "description": "How hard the task is.",
+      "$ref": "#/$defs/Difficulty"
+    },
+    "files_in_scope": {
+      "description": "Files the worker is expected to change.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "goal": {
+      "description": "What the worker must achieve.",
+      "type": "string"
+    },
+    "id": {
+      "description": "Unique id: ASCII letters, digits, `-` and `_` only.",
+      "type": "string"
+    },
+    "risk": {
+      "description": "How much damage a wrong change could do.",
+      "$ref": "#/$defs/Risk",
+      "default": "low"
+    },
+    "target": {
+      "description": "Forces a worker; the router decides when absent.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Target"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "title": {
+      "description": "Short name.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "goal",
+    "acceptance",
+    "difficulty"
+  ],
+  "$defs": {
+    "Acceptance": {
+      "description": "What must be true for a card to be done.",
+      "type": "object",
+      "properties": {
+        "commands": {
+          "description": "Commands that must exit with status 0 in the job's worktree.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "criteria": {
+          "description": "Conditions a reviewer checks by reading the change.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Difficulty": {
+      "description": "How hard a task is. The router uses it to pick a worker.",
+      "oneOf": [
+        {
+          "description": "Mechanical change, such as a rename.",
+          "type": "string",
+          "const": "trivial"
+        },
+        {
+          "description": "Ordinary feature work, tests or docs.",
+          "type": "string",
+          "const": "routine"
+        },
+        {
+          "description": "Tricky logic or a hard bug.",
+          "type": "string",
+          "const": "hard"
+        },
+        {
+          "description": "Design decisions. Stays with the hub by default.",
+          "type": "string",
+          "const": "architectural"
+        }
+      ]
+    },
+    "Risk": {
+      "description": "How much damage a wrong change could do.",
+      "oneOf": [
+        {
+          "description": "Easy to notice and undo.",
+          "type": "string",
+          "const": "low"
+        },
+        {
+          "description": "Needs a careful review.",
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "description": "Touches security, data or money.",
+          "type": "string",
+          "const": "high"
+        }
+      ]
+    },
+    "Target": {
+      "description": "A worker forced by the hub instead of chosen by the router.",
+      "type": "object",
+      "properties": {
+        "cli": {
+          "description": "Runner name, such as `codex`.",
+          "type": "string"
+        },
+        "model": {
+          "description": "Model name; the runner's default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cli"
+      ]
+    }
+  }
+}

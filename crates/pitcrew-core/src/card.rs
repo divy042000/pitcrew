@@ -1,0 +1,219 @@
+//! Task cards: the unit of work the hub hands to a worker.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Longest accepted card id. Ids become file and branch names.
+const MAX_ID_LEN: usize = 64;
+
+/// How hard a task is. The router uses it to pick a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Difficulty {
+    /// Mechanical change, such as a rename.
+    Trivial,
+    /// Ordinary feature work, tests or docs.
+    Routine,
+    /// Tricky logic or a hard bug.
+    Hard,
+    /// Design decisions. Stays with the hub by default.
+    Architectural,
+}
+
+/// How much damage a wrong change could do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    /// Easy to notice and undo.
+    #[default]
+    Low,
+    /// Needs a careful review.
+    Medium,
+    /// Touches security, data or money.
+    High,
+}
+
+/// What must be true for a card to be done.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Acceptance {
+    /// Commands that must exit with status 0 in the job's worktree.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// Conditions a reviewer checks by reading the change.
+    #[serde(default)]
+    pub criteria: Vec<String>,
+}
+
+/// A worker forced by the hub instead of chosen by the router.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Target {
+    /// Runner name, such as `codex`.
+    pub cli: String,
+    /// Model name; the runner's default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// One small, self-contained piece of work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TaskCard {
+    /// Unique id: ASCII letters, digits, `-` and `_` only.
+    pub id: String,
+    /// Short name.
+    pub title: String,
+    /// What the worker must achieve.
+    pub goal: String,
+    /// Paths in the brain with background, such as `prd.md#orders-api`.
+    #[serde(default)]
+    pub context_refs: Vec<String>,
+    /// Files the worker is expected to change.
+    #[serde(default)]
+    pub files_in_scope: Vec<String>,
+    /// How to tell the card is done.
+    pub acceptance: Acceptance,
+    /// How hard the task is.
+    pub difficulty: Difficulty,
+    /// How much damage a wrong change could do.
+    #[serde(default)]
+    pub risk: Risk,
+    /// Ids of cards that must be merged first.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Forces a worker; the router decides when absent.
+    #[serde(default)]
+    pub target: Option<Target>,
+}
+
+/// Why a card was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CardError {
+    /// The id can't be used as a file and branch name.
+    #[error(
+        "card id `{0}` is invalid: use 1-{MAX_ID_LEN} ASCII letters, digits, `-` or `_`, starting with a letter or digit"
+    )]
+    BadId(String),
+    /// A required text field is blank.
+    #[error("card `{id}`: `{field}` must not be empty")]
+    Empty {
+        /// Card id.
+        id: String,
+        /// Field name.
+        field: &'static str,
+    },
+    /// There is no way to tell when the card is done.
+    #[error("card `{0}`: `acceptance` needs at least one command or criterion")]
+    NoAcceptance(String),
+    /// The card lists itself as a dependency.
+    #[error("card `{0}` depends on itself")]
+    SelfDependency(String),
+}
+
+/// Whether `id` is safe to use in file and branch names.
+#[must_use]
+pub fn is_valid_id(id: &str) -> bool {
+    id.len() <= MAX_ID_LEN
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+impl TaskCard {
+    /// Checks the rules that the types alone can't express.
+    pub fn validate(&self) -> Result<(), CardError> {
+        for id in std::iter::once(&self.id).chain(&self.depends_on) {
+            if !is_valid_id(id) {
+                return Err(CardError::BadId(id.clone()));
+            }
+        }
+        for (field, value) in [("title", &self.title), ("goal", &self.goal)] {
+            if value.trim().is_empty() {
+                return Err(CardError::Empty {
+                    id: self.id.clone(),
+                    field,
+                });
+            }
+        }
+        let blank = |v: &[String]| v.iter().all(|s| s.trim().is_empty());
+        if blank(&self.acceptance.commands) && blank(&self.acceptance.criteria) {
+            return Err(CardError::NoAcceptance(self.id.clone()));
+        }
+        if self.depends_on.contains(&self.id) {
+            return Err(CardError::SelfDependency(self.id.clone()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn card() -> TaskCard {
+        TaskCard {
+            id: "C-0007".into(),
+            title: "Add pagination".into(),
+            goal: "Pages of 50 with a cursor.".into(),
+            context_refs: vec![],
+            files_in_scope: vec!["src/orders.rs".into()],
+            acceptance: Acceptance {
+                commands: vec!["cargo test".into()],
+                criteria: vec![],
+            },
+            difficulty: Difficulty::Routine,
+            risk: Risk::Low,
+            depends_on: vec![],
+            target: None,
+        }
+    }
+
+    #[test]
+    fn valid_card_round_trips() {
+        let card = card();
+        card.validate().unwrap();
+        let json = serde_json::to_string(&card).unwrap();
+        assert_eq!(serde_json::from_str::<TaskCard>(&json).unwrap(), card);
+    }
+
+    #[test]
+    fn ids_that_could_escape_a_folder_are_rejected() {
+        for bad in [
+            "",
+            "../x",
+            "a/b",
+            "a\\b",
+            "-rf",
+            "a b",
+            "é",
+            &"a".repeat(65),
+        ] {
+            let mut c = card();
+            c.id = bad.to_string();
+            assert!(matches!(c.validate(), Err(CardError::BadId(_))), "{bad:?}");
+        }
+        let mut c = card();
+        c.depends_on = vec!["../up".into()];
+        assert!(matches!(c.validate(), Err(CardError::BadId(_))));
+    }
+
+    #[test]
+    fn blank_fields_and_self_dependency_are_rejected() {
+        let mut c = card();
+        c.goal = "  ".into();
+        assert!(matches!(
+            c.validate(),
+            Err(CardError::Empty { field: "goal", .. })
+        ));
+        let mut c = card();
+        c.acceptance.commands = vec![" ".into()];
+        assert!(matches!(c.validate(), Err(CardError::NoAcceptance(_))));
+        let mut c = card();
+        c.depends_on = vec![c.id.clone()];
+        assert!(matches!(c.validate(), Err(CardError::SelfDependency(_))));
+    }
+
+    #[test]
+    fn card_schema_is_stable() {
+        insta::assert_json_snapshot!(schemars::schema_for!(TaskCard));
+    }
+}

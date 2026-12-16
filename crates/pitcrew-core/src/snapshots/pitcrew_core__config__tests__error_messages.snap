@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"hub = \\\"vim\\\"\")"
+---
+pitcrew.toml: hub `vim` must be one of claude, codex or agy

@@ -1,0 +1,371 @@
+//! `pitcrew.toml`: settings, defaults and friendly errors.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::card::Difficulty;
+use crate::event::Permission;
+
+/// The configuration format this version understands.
+pub const CONFIG_VERSION: u32 = 1;
+
+/// CLIs pitcrew has built-in support for.
+pub const BUILT_IN_CLIS: [&str; 3] = ["claude", "codex", "agy"];
+
+/// Route entry meaning "the hub keeps this work".
+pub const HUB_ROUTE: &str = "hub";
+
+/// Settings for one worker CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunnerConfig {
+    /// Whether the router may use it. Claude Code is off unless you turn it on.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// Full path to the program, if it isn't on PATH.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// Jobs it may run at once.
+    #[serde(default = "default_parallel")]
+    pub max_parallel: u32,
+    /// Command for a runner that isn't built in.
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+}
+
+fn default_parallel() -> u32 {
+    2
+}
+
+impl Default for RunnerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: None,
+            path: None,
+            max_parallel: default_parallel(),
+            command: None,
+        }
+    }
+}
+
+/// One choice in a route: `"codex"` or `{ cli = "codex", model = "..." }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum RoutePick {
+    /// A runner with its default model.
+    Cli(String),
+    /// A runner with a chosen model.
+    Model {
+        /// Runner name.
+        cli: String,
+        /// Model name.
+        model: String,
+    },
+}
+
+impl RoutePick {
+    /// The runner name.
+    #[must_use]
+    pub fn cli(&self) -> &str {
+        match self {
+            Self::Cli(cli) | Self::Model { cli, .. } => cli,
+        }
+    }
+}
+
+/// Permission settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Permissions {
+    /// What a worker gets unless a task needs less.
+    #[serde(default)]
+    pub default: Permission,
+    /// Whether full access may ever be used.
+    #[serde(default)]
+    pub allow_full: bool,
+}
+
+/// Routing settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Routing {
+    /// Who reviews a change.
+    #[serde(default = "default_reviewer")]
+    pub reviewer: String,
+    /// Which workers to try, in order, for each difficulty.
+    #[serde(default)]
+    pub difficulty: BTreeMap<String, RouteList>,
+}
+
+/// A single route (`"hub"`) or an ordered list of choices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum RouteList {
+    /// One choice.
+    One(RoutePick),
+    /// Choices in order of preference.
+    Many(Vec<RoutePick>),
+}
+
+impl RouteList {
+    /// The choices in order.
+    #[must_use]
+    pub fn picks(&self) -> &[RoutePick] {
+        match self {
+            Self::One(p) => std::slice::from_ref(p),
+            Self::Many(v) => v,
+        }
+    }
+}
+
+fn default_reviewer() -> String {
+    "other-vendor".into()
+}
+
+impl Default for Routing {
+    fn default() -> Self {
+        Self {
+            reviewer: default_reviewer(),
+            difficulty: BTreeMap::new(),
+        }
+    }
+}
+
+/// Log settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Logs {
+    /// Store hashes instead of prompt and output text.
+    #[serde(default)]
+    pub redact: bool,
+}
+
+/// The contents of `pitcrew.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Config {
+    /// Format version.
+    #[serde(default = "default_version")]
+    pub config_version: u32,
+    /// The CLI you talk to: `claude`, `codex` or `agy`.
+    #[serde(default = "default_hub")]
+    pub hub: String,
+    /// Worker settings by name.
+    #[serde(default)]
+    pub runners: BTreeMap<String, RunnerConfig>,
+    /// Permission settings.
+    #[serde(default)]
+    pub permissions: Permissions,
+    /// Routing settings.
+    #[serde(default)]
+    pub routing: Routing,
+    /// Log settings.
+    #[serde(default)]
+    pub logs: Logs,
+}
+
+fn default_version() -> u32 {
+    CONFIG_VERSION
+}
+
+fn default_hub() -> String {
+    "claude".into()
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            config_version: default_version(),
+            hub: default_hub(),
+            runners: BTreeMap::new(),
+            permissions: Permissions::default(),
+            routing: Routing::default(),
+            logs: Logs::default(),
+        }
+    }
+}
+
+/// Why a configuration was rejected.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// Not valid TOML, or a value has the wrong type. The message shows the line.
+    #[error("pitcrew.toml could not be read:\n{0}")]
+    Syntax(#[from] toml::de::Error),
+    /// A value is outside what pitcrew accepts.
+    #[error("pitcrew.toml: {0}")]
+    Invalid(String),
+}
+
+/// A configuration plus anything worth telling the user about it.
+#[derive(Debug)]
+pub struct LoadedConfig {
+    /// The settings.
+    pub config: Config,
+    /// Unknown keys and similar, not fatal.
+    pub warnings: Vec<String>,
+}
+
+impl Config {
+    /// Parses and checks a configuration. Unknown keys become warnings so that
+    /// an older pitcrew can read a newer file.
+    pub fn from_toml(text: &str) -> Result<LoadedConfig, ConfigError> {
+        let mut warnings = Vec::new();
+        let de = toml::Deserializer::parse(text)?;
+        let config: Config = serde_ignored::deserialize(de, |path| {
+            warnings.push(format!("unknown setting `{path}` is ignored"));
+        })?;
+        config.validate()?;
+        Ok(LoadedConfig { config, warnings })
+    }
+
+    /// The settings for `name`, with defaults filled in.
+    #[must_use]
+    pub fn runner(&self, name: &str) -> RunnerConfig {
+        let mut runner = self.runners.get(name).cloned().unwrap_or_default();
+        // Claude Code is opt-in; see the docs on vendor terms.
+        runner.enabled = Some(runner.enabled.unwrap_or(name != "claude"));
+        runner
+    }
+
+    /// Workers that may be used: enabled, and not the hub.
+    #[must_use]
+    pub fn workers(&self) -> Vec<String> {
+        let mut names: Vec<String> = BUILT_IN_CLIS.iter().map(ToString::to_string).collect();
+        names.extend(
+            self.runners
+                .keys()
+                .filter(|k| !BUILT_IN_CLIS.contains(&k.as_str()))
+                .cloned(),
+        );
+        names.retain(|n| *n != self.hub && self.runner(n).enabled == Some(true));
+        names
+    }
+
+    /// The choices for a difficulty, using the built-in defaults when unset.
+    #[must_use]
+    pub fn route(&self, difficulty: Difficulty) -> Vec<RoutePick> {
+        let (key, default): (_, &[&str]) = match difficulty {
+            Difficulty::Trivial => ("trivial", &["agy", "codex"]),
+            Difficulty::Routine => ("routine", &["codex", "agy"]),
+            Difficulty::Hard => ("hard", &["codex", "agy"]),
+            Difficulty::Architectural => ("architectural", &[HUB_ROUTE]),
+        };
+        match self.routing.difficulty.get(key) {
+            Some(list) => list.picks().to_vec(),
+            None => default
+                .iter()
+                .map(|c| RoutePick::Cli((*c).into()))
+                .collect(),
+        }
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        if self.config_version != CONFIG_VERSION {
+            return invalid(format!(
+                "config_version {} is not supported; this pitcrew reads version {CONFIG_VERSION}",
+                self.config_version
+            ));
+        }
+        if !BUILT_IN_CLIS.contains(&self.hub.as_str()) {
+            return invalid(format!(
+                "hub `{}` must be one of claude, codex or agy",
+                self.hub
+            ));
+        }
+        if self.permissions.default == Permission::Full {
+            return invalid("permissions.default can't be \"full\"; use read_only or edit".into());
+        }
+        for (name, runner) in &self.runners {
+            if runner.max_parallel == 0 {
+                return invalid(format!("runners.{name}.max_parallel must be at least 1"));
+            }
+            if !BUILT_IN_CLIS.contains(&name.as_str())
+                && runner.command.as_ref().is_none_or(Vec::is_empty)
+            {
+                return invalid(format!(
+                    "runners.{name} isn't built in, so it needs `command = [...]`"
+                ));
+            }
+        }
+        for (key, list) in &self.routing.difficulty {
+            if !["trivial", "routine", "hard", "architectural"].contains(&key.as_str()) {
+                return invalid(format!("routing.difficulty.{key} is not a difficulty"));
+            }
+            for pick in list.picks() {
+                let cli = pick.cli();
+                if cli != HUB_ROUTE
+                    && !BUILT_IN_CLIS.contains(&cli)
+                    && !self.runners.contains_key(cli)
+                {
+                    return invalid(format!(
+                        "routing.difficulty.{key} names unknown runner `{cli}`"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(text: &str) -> String {
+        Config::from_toml(text).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn an_empty_file_gives_working_defaults() {
+        let loaded = Config::from_toml("").unwrap();
+        assert_eq!(loaded.config, Config::default());
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+        assert_eq!(loaded.config.workers(), ["codex", "agy"]);
+    }
+
+    #[test]
+    fn claude_is_a_worker_only_when_turned_on_and_not_the_hub() {
+        let c = Config::from_toml("hub = \"codex\"").unwrap().config;
+        assert_eq!(c.workers(), ["agy"]);
+        let c = Config::from_toml("hub = \"codex\"\n[runners.claude]\nenabled = true")
+            .unwrap()
+            .config;
+        assert_eq!(c.workers(), ["claude", "agy"]);
+    }
+
+    #[test]
+    fn documented_routing_syntax_parses() {
+        let c = Config::from_toml(
+            "[routing.difficulty]\nhard = [{ cli = \"codex\", model = \"m\" }, \"agy\"]\narchitectural = \"hub\"",
+        )
+        .unwrap()
+        .config;
+        assert_eq!(
+            c.route(Difficulty::Hard)[0],
+            RoutePick::Model {
+                cli: "codex".into(),
+                model: "m".into()
+            }
+        );
+        assert_eq!(
+            c.route(Difficulty::Architectural),
+            [RoutePick::Cli("hub".into())]
+        );
+    }
+
+    #[test]
+    fn unknown_keys_warn_and_do_not_fail() {
+        let loaded = Config::from_toml("colour = 1\n[logs]\nfuture = true").unwrap();
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+    }
+
+    #[test]
+    fn error_messages() {
+        insta::assert_snapshot!(error("hub = \"vim\""));
+        insta::assert_snapshot!(error("config_version = 9"));
+        insta::assert_snapshot!(error("[permissions]\ndefault = \"full\""));
+        insta::assert_snapshot!(error("[runners.codex]\nmax_parallel = 0"));
+        insta::assert_snapshot!(error("[runners.mine]\nenabled = true"));
+        insta::assert_snapshot!(error("[routing.difficulty]\nroutine = [\"nobody\"]"));
+        assert!(error("hub = ").contains("line 1"));
+    }
+}

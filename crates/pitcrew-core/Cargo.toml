@@ -9,6 +9,16 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_ignored = "0.1.14"
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+toml = "1.2.3"
+ulid = { version = "3.0.0", features = ["serde"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }

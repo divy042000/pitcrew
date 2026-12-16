@@ -1,0 +1,179 @@
+//! Jobs: one attempt to run one card on one worker.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use ulid::Ulid;
+
+use crate::event::{ErrorCode, Usage};
+
+/// Where a job is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    /// Waiting for a free worker.
+    Queued,
+    /// The worker is running.
+    Running,
+    /// The worker finished and the acceptance commands passed.
+    Succeeded,
+    /// The worker or an acceptance command failed.
+    Failed,
+    /// Stopped on request.
+    Cancelled,
+    /// A reviewer accepted the change.
+    Approved,
+    /// A reviewer asked for changes.
+    Rejected,
+    /// The change is in the user's branch.
+    Merged,
+}
+
+/// An attempted change of status that the job lifecycle doesn't allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a job can't go from {from:?} to {to:?}")]
+pub struct TransitionError {
+    /// Current status.
+    pub from: JobStatus,
+    /// Requested status.
+    pub to: JobStatus,
+}
+
+impl JobStatus {
+    /// Whether the lifecycle allows moving from `self` to `to`.
+    #[must_use]
+    pub fn can_become(self, to: Self) -> bool {
+        use JobStatus::{
+            Approved, Cancelled, Failed, Merged, Queued, Rejected, Running, Succeeded,
+        };
+        matches!(
+            (self, to),
+            (Queued, Running | Cancelled | Failed)
+                | (Running, Succeeded | Failed | Cancelled)
+                | (Succeeded, Approved | Rejected)
+                | (Approved, Merged)
+        )
+    }
+
+    /// The name used in JSON and the database.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+            Self::Merged => "merged",
+        }
+    }
+}
+
+/// One attempt to run one card on one worker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Job {
+    /// Unique, time-ordered id.
+    pub id: Ulid,
+    /// The card being worked on.
+    pub card_id: String,
+    /// 1 for the first try.
+    pub attempt: u32,
+    /// Runner name.
+    pub cli: String,
+    /// Model, when one was chosen.
+    pub model: Option<String>,
+    /// Folder the worker runs in.
+    pub worktree: Option<PathBuf>,
+    /// Git branch holding the change.
+    pub branch: Option<String>,
+    /// The CLI's own session id.
+    pub session_id: Option<String>,
+    /// Current status.
+    pub status: JobStatus,
+    /// Creation time, in milliseconds since the Unix epoch.
+    pub created_ms: u64,
+    /// End time, in milliseconds since the Unix epoch.
+    pub ended_ms: Option<u64>,
+    /// Resources used.
+    pub usage: Usage,
+    /// Kind of failure, if it failed.
+    pub error: Option<ErrorCode>,
+    /// The worker's final message, or the failure detail.
+    pub summary: Option<String>,
+}
+
+impl Job {
+    /// A new queued job.
+    #[must_use]
+    pub fn new(card_id: impl Into<String>, cli: impl Into<String>, attempt: u32) -> Self {
+        let id = Ulid::generate();
+        Self {
+            created_ms: id.timestamp_ms(),
+            id,
+            card_id: card_id.into(),
+            attempt,
+            cli: cli.into(),
+            model: None,
+            worktree: None,
+            branch: None,
+            session_id: None,
+            status: JobStatus::Queued,
+            ended_ms: None,
+            usage: Usage::default(),
+            error: None,
+            summary: None,
+        }
+    }
+
+    /// Changes the status, refusing moves the lifecycle doesn't allow.
+    pub fn transition(&mut self, to: JobStatus) -> Result<(), TransitionError> {
+        if !self.status.can_become(to) {
+            return Err(TransitionError {
+                from: self.status,
+                to,
+            });
+        }
+        self.status = to;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_follows_the_lifecycle() {
+        let mut job = Job::new("C-1", "codex", 1);
+        for to in [
+            JobStatus::Running,
+            JobStatus::Succeeded,
+            JobStatus::Approved,
+            JobStatus::Merged,
+        ] {
+            job.transition(to).unwrap();
+        }
+    }
+
+    #[test]
+    fn unreviewed_work_cannot_be_merged() {
+        let mut job = Job::new("C-1", "codex", 1);
+        job.transition(JobStatus::Running).unwrap();
+        job.transition(JobStatus::Succeeded).unwrap();
+        let err = job.transition(JobStatus::Merged).unwrap_err();
+        assert_eq!(
+            (err.from, err.to),
+            (JobStatus::Succeeded, JobStatus::Merged)
+        );
+        assert_eq!(job.status, JobStatus::Succeeded);
+    }
+
+    #[test]
+    fn status_names_match_serde() {
+        for s in [JobStatus::Queued, JobStatus::Merged, JobStatus::Cancelled] {
+            assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
+        }
+    }
+}

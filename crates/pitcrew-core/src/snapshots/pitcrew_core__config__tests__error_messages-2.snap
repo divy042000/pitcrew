@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"config_version = 9\")"
+---
+pitcrew.toml: config_version 9 is not supported; this pitcrew reads version 1
