@@ -1,0 +1,204 @@
+//! The tools pitcrew gives the hub, served over MCP.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use pitcrew_core::{JobStatus, TaskCard};
+use pitcrew_store::JobFilter;
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::{ErrorData, ServerHandler, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use ulid::Ulid;
+
+use crate::jobs::{JobError, JobManager};
+
+/// Longest one `job_wait` call blocks, so that hubs don't time the call out.
+const MAX_WAIT_S: u64 = 50;
+/// Characters of diff returned per page.
+const DIFF_PAGE: usize = 20_000;
+
+/// Arguments naming a job.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct JobArgs {
+    /// The job id returned by `delegate`.
+    pub job_id: String,
+}
+
+/// Arguments for `delegate`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DelegateArgs {
+    /// Id of a saved card.
+    pub card_id: String,
+    /// Worker to use, such as `codex`.
+    pub cli: String,
+    /// Model; the worker's default when absent.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// Arguments for `job_wait`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WaitArgs {
+    /// The job id.
+    pub job_id: String,
+    /// Seconds to wait for the job to end, at most 50.
+    #[serde(default)]
+    pub timeout_s: Option<u64>,
+}
+
+/// Arguments for `job_diff`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DiffArgs {
+    /// The job id.
+    pub job_id: String,
+    /// Only this file.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Page number, starting at 1.
+    #[serde(default)]
+    pub page: Option<usize>,
+}
+
+/// Arguments for `job_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListArgs {
+    /// Only this card.
+    #[serde(default)]
+    pub card_id: Option<String>,
+    /// Only jobs with this status.
+    #[serde(default)]
+    pub status: Option<JobStatus>,
+}
+
+/// The MCP server the hub connects to.
+#[derive(Clone)]
+pub struct HubServer {
+    jobs: Arc<JobManager>,
+    tool_router: ToolRouter<HubServer>,
+}
+
+type Reply = Result<CallToolResult, ErrorData>;
+
+/// Success or a readable failure, both as JSON text the model can act on.
+fn reply<T: Serialize>(result: Result<T, JobError>) -> Reply {
+    match result {
+        Ok(value) => {
+            let text = serde_json::to_string_pretty(&value)
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+            Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+        }
+        Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(
+            e.to_string(),
+        )])),
+    }
+}
+
+fn job_id(text: &str) -> Result<Ulid, JobError> {
+    Ulid::from_string(text).map_err(|_| JobError::State(format!("`{text}` is not a job id")))
+}
+
+#[tool_router]
+impl HubServer {
+    /// Serves the tools for one project.
+    #[must_use]
+    pub fn new(jobs: Arc<JobManager>) -> Self {
+        Self {
+            jobs,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "Save a task card in the project brain. Keep cards small and give real acceptance commands; pitcrew runs them on this machine."
+    )]
+    async fn card_create(&self, Parameters(card): Parameters<TaskCard>) -> Reply {
+        reply(
+            self.jobs
+                .create_card(&card)
+                .map(|()| json!({"card_id": card.id})),
+        )
+    }
+
+    #[tool(description = "Give a saved card to a worker CLI. Returns at once with a job_id.")]
+    async fn delegate(&self, Parameters(a): Parameters<DelegateArgs>) -> Reply {
+        reply(
+            self.jobs.delegate(&a.card_id, &a.cli, a.model).map(
+                |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
+            ),
+        )
+    }
+
+    #[tool(
+        description = "Wait until a job ends or timeout_s passes (at most 50), and return its status. Use this instead of polling."
+    )]
+    async fn job_wait(&self, Parameters(a): Parameters<WaitArgs>) -> Reply {
+        let limit = Duration::from_secs(a.timeout_s.unwrap_or(MAX_WAIT_S).min(MAX_WAIT_S));
+        let waited = match job_id(&a.job_id) {
+            Ok(id) => self.jobs.wait(id, limit).await,
+            Err(e) => Err(e),
+        };
+        reply(waited.map(|j| json!({"job_id": j.id, "status": j.status})))
+    }
+
+    #[tool(description = "Get a job's summary, diff size and acceptance command results.")]
+    async fn job_result(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        reply(job_id(&a.job_id).and_then(|id| self.jobs.result(id)))
+    }
+
+    #[tool(description = "Get a job's change as a unified diff, one page at a time.")]
+    async fn job_diff(&self, Parameters(a): Parameters<DiffArgs>) -> Reply {
+        let diff = job_id(&a.job_id).and_then(|id| self.jobs.diff(id, a.path.as_deref()));
+        reply(diff.map(|text| {
+            let pages = text.chars().count().div_ceil(DIFF_PAGE).max(1);
+            let page = a.page.unwrap_or(1).clamp(1, pages);
+            let part: String = text
+                .chars()
+                .skip((page - 1) * DIFF_PAGE)
+                .take(DIFF_PAGE)
+                .collect();
+            json!({"page": page, "pages": pages, "diff": part})
+        }))
+    }
+
+    #[tool(description = "Stop a queued or running job.")]
+    async fn job_cancel(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        reply(
+            job_id(&a.job_id)
+                .and_then(|id| self.jobs.cancel(id))
+                .map(|()| "cancel requested"),
+        )
+    }
+
+    #[tool(description = "List jobs, oldest first.")]
+    async fn job_list(&self, Parameters(a): Parameters<ListArgs>) -> Reply {
+        let filter = JobFilter {
+            card_id: a.card_id,
+            status: a.status,
+        };
+        reply(self.jobs.list(&filter).map(|jobs| {
+            jobs.into_iter()
+                .map(|j| json!({"job_id": j.id, "card_id": j.card_id, "cli": j.cli, "status": j.status}))
+                .collect::<Vec<_>>()
+        }))
+    }
+
+    #[tool(
+        description = "Review the diff first. Merges a successful job into the current branch; conflicts are reported and nothing changes."
+    )]
+    async fn job_apply(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        reply(
+            job_id(&a.job_id)
+                .and_then(|id| self.jobs.apply(id))
+                .map(|()| "merged"),
+        )
+    }
+}
+
+// The macro writes `async` functions that have nothing to await.
+#[allow(clippy::unused_async_trait_impl)]
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for HubServer {}

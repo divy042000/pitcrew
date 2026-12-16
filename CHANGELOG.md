@@ -17,3 +17,8 @@ All notable changes to this project are documented here. The format follows
 - Git worktree per job, with diff, merge and conflict reporting.
 - Runner interface, process-tree control and a fake runner for tests.
 - Job manager: queueing, worktrees, acceptance commands and short job results.
+- MCP server with the hub tools.
+
+### Fixed
+
+- Reading the run log while a job writes to it no longer fails on Windows.

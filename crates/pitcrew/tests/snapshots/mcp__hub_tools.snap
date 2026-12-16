@@ -1,0 +1,385 @@
+---
+source: crates/pitcrew/tests/mcp.rs
+expression: shapes
+---
+[
+  {
+    "input": {
+      "$defs": {
+        "Acceptance": {
+          "description": "What must be true for a card to be done.",
+          "properties": {
+            "commands": {
+              "default": [],
+              "description": "Commands that must exit with status 0 in the job's worktree.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "criteria": {
+              "default": [],
+              "description": "Conditions a reviewer checks by reading the change.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "Difficulty": {
+          "description": "How hard a task is. The router uses it to pick a worker.",
+          "oneOf": [
+            {
+              "const": "trivial",
+              "description": "Mechanical change, such as a rename.",
+              "type": "string"
+            },
+            {
+              "const": "routine",
+              "description": "Ordinary feature work, tests or docs.",
+              "type": "string"
+            },
+            {
+              "const": "hard",
+              "description": "Tricky logic or a hard bug.",
+              "type": "string"
+            },
+            {
+              "const": "architectural",
+              "description": "Design decisions. Stays with the hub by default.",
+              "type": "string"
+            }
+          ]
+        },
+        "Risk": {
+          "description": "How much damage a wrong change could do.",
+          "oneOf": [
+            {
+              "const": "low",
+              "description": "Easy to notice and undo.",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "description": "Needs a careful review.",
+              "type": "string"
+            },
+            {
+              "const": "high",
+              "description": "Touches security, data or money.",
+              "type": "string"
+            }
+          ]
+        },
+        "Target": {
+          "description": "A worker forced by the hub instead of chosen by the router.",
+          "properties": {
+            "cli": {
+              "description": "Runner name, such as `codex`.",
+              "type": "string"
+            },
+            "model": {
+              "description": "Model name; the runner's default when absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cli"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "acceptance": {
+          "$ref": "#/$defs/Acceptance",
+          "description": "How to tell the card is done."
+        },
+        "context_refs": {
+          "default": [],
+          "description": "Paths in the brain with background, such as `prd.md#orders-api`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "depends_on": {
+          "default": [],
+          "description": "Ids of cards that must be merged first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "difficulty": {
+          "$ref": "#/$defs/Difficulty",
+          "description": "How hard the task is."
+        },
+        "files_in_scope": {
+          "default": [],
+          "description": "Files the worker is expected to change.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "goal": {
+          "description": "What the worker must achieve.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Unique id: ASCII letters, digits, `-` and `_` only.",
+          "type": "string"
+        },
+        "risk": {
+          "$ref": "#/$defs/Risk",
+          "default": "low",
+          "description": "How much damage a wrong change could do."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Forces a worker; the router decides when absent."
+        },
+        "title": {
+          "description": "Short name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "goal",
+        "acceptance",
+        "difficulty"
+      ],
+      "type": "object"
+    },
+    "name": "card_create"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "card_id": {
+          "description": "Id of a saved card.",
+          "type": "string"
+        },
+        "cli": {
+          "description": "Worker to use, such as `codex`.",
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model; the worker's default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "card_id",
+        "cli"
+      ],
+      "type": "object"
+    },
+    "name": "delegate"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "The job id returned by `delegate`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "job_apply"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "The job id returned by `delegate`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "job_cancel"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "The job id.",
+          "type": "string"
+        },
+        "page": {
+          "default": null,
+          "description": "Page number, starting at 1.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "description": "Only this file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "job_diff"
+  },
+  {
+    "input": {
+      "$defs": {
+        "JobStatus": {
+          "description": "Where a job is in its life.",
+          "oneOf": [
+            {
+              "const": "queued",
+              "description": "Waiting for a free worker.",
+              "type": "string"
+            },
+            {
+              "const": "running",
+              "description": "The worker is running.",
+              "type": "string"
+            },
+            {
+              "const": "succeeded",
+              "description": "The worker finished and the acceptance commands passed.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The worker or an acceptance command failed.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "Stopped on request.",
+              "type": "string"
+            },
+            {
+              "const": "approved",
+              "description": "A reviewer accepted the change.",
+              "type": "string"
+            },
+            {
+              "const": "rejected",
+              "description": "A reviewer asked for changes.",
+              "type": "string"
+            },
+            {
+              "const": "merged",
+              "description": "The change is in the user's branch.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "card_id": {
+          "default": null,
+          "description": "Only this card.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JobStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only jobs with this status."
+        }
+      },
+      "type": "object"
+    },
+    "name": "job_list"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "The job id returned by `delegate`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "job_result"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "job_id": {
+          "description": "The job id.",
+          "type": "string"
+        },
+        "timeout_s": {
+          "default": null,
+          "description": "Seconds to wait for the job to end, at most 50.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "name": "job_wait"
+  }
+]

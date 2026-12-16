@@ -21,8 +21,11 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync"] }
 ulid = "3.0.0"
+rmcp = { version = "3.15.0", features = ["server", "transport-io", "macros"] }
 
 [dev-dependencies]
+insta = { version = "1.49.0", features = ["json"] }
+rmcp = { version = "3.15.0", features = ["client"] }
 tempfile = "3.27.0"
 
 [lints]

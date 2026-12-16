@@ -128,7 +128,10 @@ impl RunLog {
         files.sort();
         let mut out = ReadLog::default();
         for path in files {
-            for line in BufReader::new(File::open(path)?).split(b'\n') {
+            let file = File::open(path)?;
+            // Waits for a writer to finish its line. The lock ends with the file.
+            file.lock_shared()?;
+            for line in BufReader::new(file).split(b'\n') {
                 let line = line?;
                 if line.is_empty() {
                     continue;
@@ -193,6 +196,25 @@ mod tests {
         ] {
             assert_eq!(date(ms), want);
         }
+    }
+
+    #[test]
+    fn reading_waits_for_a_writer_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = RunLog::open(dir.path()).unwrap();
+        std::thread::scope(|s| {
+            let writer = log.clone();
+            s.spawn(move || {
+                for _ in 0..200 {
+                    writer
+                        .append(&Record::new("event", json!({"pad": "x".repeat(20_000)})))
+                        .unwrap();
+                }
+            });
+            for _ in 0..50 {
+                assert_eq!(log.read(&LogFilter::default()).unwrap().skipped, 0);
+            }
+        });
     }
 
     #[test]
