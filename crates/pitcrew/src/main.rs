@@ -26,6 +26,8 @@ enum Command {
     Doctor,
     /// List jobs.
     Status,
+    /// Show how each worker has done: pass rate and tokens per accepted task.
+    Stats,
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -83,6 +85,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Init { hub } => commands::init(&dir, hub.as_deref(), &mut out)?,
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
+        Command::Stats => commands::stats(&dir, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
         Command::Config {
             action: ConfigAction::Check,

@@ -1,0 +1,207 @@
+//! One record per attempt, and what can be learned from them.
+//!
+//! The measure that matters is usage per accepted task: every attempt on a card
+//! counts towards it, including the ones that failed.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::{Deserialize, Serialize};
+use ulid::Ulid;
+
+use crate::card::{Difficulty, Risk};
+use crate::event::{ErrorCode, Usage};
+use crate::job::JobStatus;
+
+/// What happened in one attempt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LedgerEntry {
+    /// The attempt.
+    pub job_id: Ulid,
+    /// The card.
+    pub card_id: String,
+    /// Worker name.
+    pub cli: String,
+    /// Model, when one was chosen.
+    pub model: Option<String>,
+    /// Card difficulty, if the card could be read.
+    pub difficulty: Option<Difficulty>,
+    /// Card risk, if the card could be read.
+    pub risk: Option<Risk>,
+    /// 1 for the first try.
+    pub attempt: u32,
+    /// How it ended.
+    pub status: JobStatus,
+    /// Kind of failure, if it failed.
+    pub error: Option<ErrorCode>,
+    /// Resources used.
+    pub usage: Usage,
+    /// Whether the card's commands were run.
+    pub checked: bool,
+    /// When it ended, or was merged.
+    pub ended_ms: u64,
+}
+
+impl LedgerEntry {
+    /// The worker's change passed the card's checks.
+    #[must_use]
+    pub fn passed(&self) -> bool {
+        matches!(
+            self.status,
+            JobStatus::Succeeded | JobStatus::Approved | JobStatus::Rejected | JobStatus::Merged
+        )
+    }
+
+    /// The change was taken into the user's branch.
+    #[must_use]
+    pub fn accepted(&self) -> bool {
+        self.status == JobStatus::Merged
+    }
+
+    /// Input and output tokens, if the CLI reported either.
+    #[must_use]
+    pub fn tokens(&self) -> Option<u64> {
+        let Usage {
+            input_tokens,
+            output_tokens,
+            ..
+        } = self.usage;
+        (input_tokens.is_some() || output_tokens.is_some()).then(|| {
+            input_tokens
+                .unwrap_or(0)
+                .saturating_add(output_tokens.unwrap_or(0))
+        })
+    }
+}
+
+/// Totals for one worker, model and difficulty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Row {
+    /// Worker name.
+    pub cli: String,
+    /// Model, when one was chosen.
+    pub model: Option<String>,
+    /// Card difficulty.
+    pub difficulty: Option<String>,
+    /// Attempts that ran to an end. Cancelled ones aren't the worker's doing.
+    pub attempts: u64,
+    /// Attempts whose change passed the checks.
+    pub passed: u64,
+    /// Attempts whose change was merged.
+    pub accepted: u64,
+    /// Median tokens spent per merged card, counting every attempt on it.
+    /// Absent unless every one of those attempts reported its tokens.
+    pub tokens_per_accepted: Option<u64>,
+}
+
+/// Worker, model and difficulty.
+type Group = (String, Option<String>, Option<String>);
+
+/// Groups entries by worker, model and difficulty. A card's whole cost is
+/// credited to the attempt that was merged.
+#[must_use]
+pub fn summarize(entries: &[LedgerEntry]) -> Vec<Row> {
+    let mut card_tokens: HashMap<&str, Option<u64>> = HashMap::new();
+    for entry in entries {
+        let total = card_tokens.entry(&entry.card_id).or_insert(Some(0));
+        *total = total.zip(entry.tokens()).map(|(a, b)| a.saturating_add(b));
+    }
+
+    let mut rows: BTreeMap<Group, (Row, Vec<Option<u64>>)> = BTreeMap::new();
+    for entry in entries {
+        let difficulty = entry
+            .difficulty
+            .and_then(|d| serde_json::to_value(d).ok())
+            .and_then(|v| v.as_str().map(str::to_string));
+        let key = (entry.cli.clone(), entry.model.clone(), difficulty.clone());
+        let (row, costs) = rows.entry(key).or_insert_with(|| {
+            let row = Row {
+                cli: entry.cli.clone(),
+                model: entry.model.clone(),
+                difficulty,
+                attempts: 0,
+                passed: 0,
+                accepted: 0,
+                tokens_per_accepted: None,
+            };
+            (row, Vec::new())
+        });
+        if entry.status != JobStatus::Cancelled {
+            row.attempts += 1;
+        }
+        row.passed += u64::from(entry.passed());
+        if entry.accepted() {
+            row.accepted += 1;
+            costs.push(card_tokens.get(entry.card_id.as_str()).copied().flatten());
+        }
+    }
+    rows.into_values()
+        .map(|(mut row, costs)| {
+            row.tokens_per_accepted = median(costs);
+            row
+        })
+        .collect()
+}
+
+/// The middle value; `None` if there are none or any is unknown.
+fn median(values: Vec<Option<u64>>) -> Option<u64> {
+    let mut known: Vec<u64> = values.into_iter().collect::<Option<_>>()?;
+    known.sort_unstable();
+    let middle = known.len() / 2;
+    let upper = *known.get(middle)?;
+    if known.len() % 2 == 1 {
+        return Some(upper);
+    }
+    let lower = *known.get(middle.checked_sub(1)?)?;
+    Some(lower + (upper - lower) / 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(card: &str, cli: &str, status: JobStatus, tokens: Option<u64>) -> LedgerEntry {
+        LedgerEntry {
+            job_id: Ulid::nil(),
+            card_id: card.into(),
+            cli: cli.into(),
+            model: None,
+            difficulty: Some(Difficulty::Routine),
+            risk: Some(Risk::Low),
+            attempt: 1,
+            status,
+            error: None,
+            usage: Usage {
+                input_tokens: tokens,
+                ..Usage::default()
+            },
+            checked: true,
+            ended_ms: 0,
+        }
+    }
+
+    #[test]
+    fn failed_attempts_count_towards_the_cost_of_the_merged_card() {
+        let rows = summarize(&[
+            entry("C-1", "agy", JobStatus::Failed, Some(100)),
+            entry("C-1", "codex", JobStatus::Merged, Some(300)),
+            entry("C-2", "codex", JobStatus::Merged, Some(200)),
+            entry("C-3", "codex", JobStatus::Cancelled, Some(5)),
+        ]);
+        let [agy, codex] = rows.as_slice() else {
+            panic!("{rows:?}");
+        };
+        assert_eq!((agy.attempts, agy.passed, agy.accepted), (1, 0, 0));
+        assert_eq!(agy.tokens_per_accepted, None);
+        assert_eq!((codex.attempts, codex.passed, codex.accepted), (2, 2, 2));
+        assert_eq!(codex.tokens_per_accepted, Some(300));
+    }
+
+    #[test]
+    fn an_unreported_attempt_makes_the_card_cost_unknown() {
+        let rows = summarize(&[
+            entry("C-1", "codex", JobStatus::Failed, None),
+            entry("C-1", "codex", JobStatus::Merged, Some(300)),
+        ]);
+        assert_eq!(rows[0].tokens_per_accepted, None);
+    }
+}

@@ -72,6 +72,7 @@ fn init_is_safe_to_repeat_and_names_the_right_hub_command() {
 fn status_logs_gc_and_config_check_work_on_a_new_project() {
     let dir = repo();
     assert!(text(&run(dir.path(), &["status"])).contains("no jobs yet"));
+    assert!(text(&run(dir.path(), &["stats"])).contains("no finished attempts yet"));
     assert!(run(dir.path(), &["logs"]).status.success());
     assert!(text(&run(dir.path(), &["gc"])).contains("0 worktree(s) removed"));
     assert!(text(&run(dir.path(), &["config", "check"])).contains("is valid"));

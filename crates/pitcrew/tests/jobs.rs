@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use common::{card, project, slow, writer};
 use pitcrew::jobs::JobError;
-use pitcrew_core::JobStatus;
-use pitcrew_store::JobFilter;
+use pitcrew_core::ledger::summarize;
+use pitcrew_core::{Event, JobStatus, Usage};
+use pitcrew_runners::FakeRunner;
+use pitcrew_store::{JobFilter, Store};
 
 const WAIT: Duration = Duration::from_secs(30);
 /// Succeeds only if the worker's file is there.
@@ -136,4 +138,47 @@ async fn commands_outside_the_allow_list_are_refused() {
     let refused = jobs.delegate("C-9", "codex", None);
     assert!(matches!(refused, Err(JobError::Card(_))));
     assert_eq!(jobs.list(&JobFilter::default()).unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_attempt_is_recorded_in_the_ledger() {
+    let used = |mut fake: FakeRunner, tokens| {
+        let usage = Usage {
+            input_tokens: Some(tokens),
+            ..Usage::default()
+        };
+        fake.events.insert(0, (Duration::ZERO, Event::Usage(usage)));
+        fake
+    };
+    // `agy` changes nothing, so the check fails; `codex` writes the file.
+    let lazy = used(FakeRunner::succeeding("agy", "did nothing"), 100);
+    let (dir, jobs) = project("", vec![lazy, used(writer("codex"), 300)]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+
+    let first = jobs.delegate("C-1", "agy", None).unwrap().id;
+    assert_eq!(
+        jobs.wait(first, WAIT).await.unwrap().status,
+        JobStatus::Failed
+    );
+    let second = jobs.delegate("C-1", "codex", None).unwrap().id;
+    jobs.wait(second, WAIT).await.unwrap();
+    jobs.apply(second).unwrap();
+
+    let entries = Store::open(&dir.path().join(".pitcrew/pitcrew.db"))
+        .unwrap()
+        .ledger()
+        .unwrap();
+    let seen: Vec<_> = entries
+        .iter()
+        .map(|e| (e.cli.as_str(), e.attempt, e.status, e.checked, e.tokens()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("agy", 1, JobStatus::Failed, true, Some(100)),
+            ("codex", 2, JobStatus::Merged, true, Some(300)),
+        ]
+    );
+    assert!(entries.iter().all(|e| e.usage.duration_ms.is_some()));
+    assert_eq!(summarize(&entries)[1].tokens_per_accepted, Some(400));
 }

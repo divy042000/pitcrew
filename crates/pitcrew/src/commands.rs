@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use pitcrew_core::config::BUILT_IN_CLIS;
+use pitcrew_core::ledger::summarize;
 use pitcrew_core::{Config, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::SignedIn;
@@ -254,6 +255,49 @@ pub fn status(dir: &Path, out: &mut impl Write) -> Result<()> {
             job.status.as_str()
         )?;
     }
+    Ok(())
+}
+
+/// How each worker has done, from the ledger.
+pub fn stats(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let db = Repo::discover(dir)?.root().join(".pitcrew/pitcrew.db");
+    let entries = if db.exists() {
+        Store::open(&db)?.ledger()?
+    } else {
+        Vec::new()
+    };
+    if entries.is_empty() {
+        writeln!(out, "no finished attempts yet")?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "{:<8}  {:<16}  {:<13}  {:>8}  {:>6}  {:>8}  TOKENS/ACCEPTED",
+        "CLI", "MODEL", "DIFFICULTY", "ATTEMPTS", "PASSED", "ACCEPTED"
+    )?;
+    for row in summarize(&entries) {
+        let passed = (row.passed * 100)
+            .checked_div(row.attempts)
+            .map_or_else(|| "-".to_string(), |p| format!("{p}%"));
+        writeln!(
+            out,
+            "{:<8}  {:<16}  {:<13}  {:>8}  {:>6}  {:>8}  {}",
+            row.cli,
+            row.model.as_deref().unwrap_or("default"),
+            row.difficulty.as_deref().unwrap_or("-"),
+            row.attempts,
+            passed,
+            row.accepted,
+            row.tokens_per_accepted
+                .map_or_else(|| "-".to_string(), |t| t.to_string()),
+        )?;
+    }
+    let week_ago = now_ms().saturating_sub(7 * 86_400 * 1000);
+    let recent = entries
+        .iter()
+        .filter(|e| e.accepted() && e.ended_ms >= week_ago)
+        .count();
+    writeln!(out, "\ntasks accepted in the last 7 days: {recent}")?;
     Ok(())
 }
 

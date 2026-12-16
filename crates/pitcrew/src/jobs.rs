@@ -5,10 +5,12 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pitcrew_core::verify;
-use pitcrew_core::{Config, ErrorCode, Event, Job, JobStatus, Permission, TaskCard, Usage};
+use pitcrew_core::{
+    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, TaskCard, Usage,
+};
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
 use pitcrew_runners::probe::find_program;
 use pitcrew_runners::process::{self, End, Spec};
@@ -278,6 +280,7 @@ impl JobManager {
         });
         // If even this fails there is nowhere left to report it but the log.
         let _ = updated.map(|job| {
+            self.account(&job);
             self.note(
                 &job,
                 "status",
@@ -291,11 +294,44 @@ impl JobManager {
             change(j);
             j.ended_ms = Some(now_ms());
         })?;
+        self.account(&job);
         self.note(
             &job,
             "status",
             json!({"status": job.status, "usage": job.usage}),
         )
+    }
+
+    /// Writes the job's ledger entry. A ledger problem is logged, never allowed
+    /// to change how the job ended.
+    fn account(&self, job: &Job) {
+        let card = self.card(&job.card_id).ok();
+        let entry = LedgerEntry {
+            job_id: job.id,
+            card_id: job.card_id.clone(),
+            cli: job.cli.clone(),
+            model: job.model.clone(),
+            difficulty: card.as_ref().map(|c| c.difficulty),
+            risk: card.as_ref().map(|c| c.risk),
+            attempt: job.attempt,
+            status: job.status,
+            error: job.error,
+            usage: job.usage.clone(),
+            checked: self.results_path(job.id).is_ok_and(|p| p.exists()),
+            ended_ms: job.ended_ms.unwrap_or_else(now_ms),
+        };
+        let written = self
+            .store
+            .record_attempt(&entry)
+            .map_err(JobError::from)
+            .and_then(|()| {
+                let data = serde_json::to_value(&entry).map_err(StoreError::Json)?;
+                self.note(job, "ledger", data)
+            });
+        if let Err(error) = written {
+            // Nothing more can be done if the log fails too.
+            let _ = self.note(job, "ledger_error", json!({"error": error.to_string()}));
+        }
     }
 
     async fn run(
@@ -323,9 +359,13 @@ impl JobManager {
             j.branch = Some(worktree.branch.clone());
         })?;
 
-        let outcome = self
+        let started = Instant::now();
+        let mut outcome = self
             .work(&job, &card, &worktree, runner, &mut cancelled)
             .await?;
+        // Our own clock, when the CLI doesn't say how long it took.
+        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        outcome.usage.duration_ms.get_or_insert(elapsed);
         self.conclude(&job, &card, &worktree, outcome, cancelled)
             .await
     }

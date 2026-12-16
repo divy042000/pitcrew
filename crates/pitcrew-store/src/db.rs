@@ -4,19 +4,25 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use pitcrew_core::{Job, JobStatus, TransitionError};
+use pitcrew_core::{Job, JobStatus, LedgerEntry, TransitionError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use ulid::Ulid;
 
 /// One SQL script per schema version, applied in order.
-const MIGRATIONS: &[&str] = &["CREATE TABLE jobs (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE jobs (
     id         TEXT PRIMARY KEY,
     card_id    TEXT NOT NULL,
     status     TEXT NOT NULL,
     data       TEXT NOT NULL
 );
 CREATE INDEX jobs_card ON jobs(card_id);
-CREATE INDEX jobs_status ON jobs(status);"];
+CREATE INDEX jobs_status ON jobs(status);",
+    "CREATE TABLE ledger (
+    job_id     TEXT PRIMARY KEY,
+    data       TEXT NOT NULL
+);",
+];
 
 /// Why a database operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +143,24 @@ impl Store {
         tx.commit()?;
         Ok(job)
     }
+
+    /// Writes the ledger entry for an attempt, replacing any earlier one.
+    pub fn record_attempt(&self, entry: &LedgerEntry) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO ledger (job_id, data) VALUES (?1, ?2)
+             ON CONFLICT(job_id) DO UPDATE SET data = excluded.data",
+            params![entry.job_id.to_string(), serde_json::to_string(entry)?],
+        )?;
+        Ok(())
+    }
+
+    /// All ledger entries, oldest attempt first.
+    pub fn ledger(&self) -> Result<Vec<LedgerEntry>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT data FROM ledger ORDER BY job_id")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
 }
 
 fn read(conn: &Connection, id: Ulid) -> Result<Job, StoreError> {
@@ -208,6 +232,26 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, StoreError::Transition(_)));
         assert_eq!(store.get(job.id).unwrap().status, JobStatus::Queued);
+    }
+
+    #[test]
+    fn a_version_1_database_is_upgraded_and_keeps_its_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pitcrew.db");
+        let job = Job::new("C-1", "codex", 1);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO jobs (id, card_id, status, data) VALUES (?1, 'C-1', 'queued', ?2)",
+                params![job.id.to_string(), serde_json::to_string(&job).unwrap()],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.get(job.id).unwrap(), job);
+        assert_eq!(store.ledger().unwrap().len(), 0);
     }
 
     #[test]
