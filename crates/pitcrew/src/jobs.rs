@@ -18,7 +18,7 @@ use pitcrew_runners::{Outcome, RunRequest, Runner};
 use pitcrew_store::{JobFilter, LogError, Record, RunLog, Store, StoreError, now_ms};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use ulid::Ulid;
 
 /// Longest a worker may run.
@@ -31,6 +31,13 @@ const SUMMARY_CHARS: usize = 6_000;
 const REF_CHARS: usize = 8_000;
 /// Output lines kept from each acceptance command.
 const TAIL_LINES: usize = 20;
+/// Wait after a usage limit when the CLI doesn't say when it resets.
+const DEFAULT_PAUSE_MS: u64 = 60 * 60 * 1000;
+/// Pauses after which a job gives up.
+const MAX_PAUSES: u32 = 20;
+/// What a worker is told when it continues after a usage limit.
+const CONTINUE: &str = "Continue the task. You stopped at a usage limit; your work so far is \
+    saved in this folder. Do not commit, and end with a summary of at most 10 lines.";
 
 /// Why a request was refused.
 #[derive(Debug, thiserror::Error)]
@@ -92,6 +99,8 @@ pub struct JobResult {
     pub acceptance: Vec<CommandResult>,
     /// Resources used.
     pub usage: Usage,
+    /// When a paused job will continue.
+    pub resume_at_ms: Option<u64>,
     /// Where the change is.
     pub worktree: Option<PathBuf>,
 }
@@ -105,6 +114,8 @@ pub struct JobManager {
     runners: BTreeMap<String, Arc<dyn Runner>>,
     slots: BTreeMap<String, Arc<Semaphore>>,
     active: Mutex<HashMap<Ulid, watch::Sender<bool>>>,
+    /// Workers at a usage limit, with when each may be used again.
+    limited: Mutex<HashMap<String, u64>>,
 }
 
 impl JobManager {
@@ -137,6 +148,7 @@ impl JobManager {
             runners,
             slots,
             active: Mutex::default(),
+            limited: Mutex::default(),
         }))
     }
 
@@ -228,10 +240,12 @@ impl JobManager {
             card_id: Some(card.id.clone()),
             status: None,
         })?;
-        if let Some(busy) = earlier
-            .iter()
-            .find(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running))
-        {
+        if let Some(busy) = earlier.iter().find(|j| {
+            matches!(
+                j.status,
+                JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+            )
+        }) {
             return Err(JobError::State(format!(
                 "job {} is already working on this card",
                 busy.id
@@ -245,18 +259,60 @@ impl JobManager {
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
 
+        self.launch(job.clone(), card, runner);
+        Ok(job)
+    }
+
+    /// Runs a queued or paused job in the background.
+    fn launch(self: &Arc<Self>, job: Job, card: TaskCard, runner: Arc<dyn Runner>) {
         let (stop, stopped) = watch::channel(false);
         self.active().insert(job.id, stop);
         let manager = Arc::clone(self);
-        let queued = job.clone();
         tokio::spawn(async move {
-            let id = queued.id;
-            if let Err(error) = manager.run(queued, card, runner, stopped).await {
+            let id = job.id;
+            if let Err(error) = manager.run(job, card, runner, stopped).await {
                 manager.fail(id, &error.to_string());
             }
             manager.active().remove(&id);
         });
-        Ok(job)
+    }
+
+    /// Picks up jobs left paused by an earlier pitcrew. Call once, from a
+    /// process that stays running. Returns how many were picked up.
+    pub fn resume_paused(self: &Arc<Self>) -> Result<usize, JobError> {
+        let filter = JobFilter {
+            card_id: None,
+            status: Some(JobStatus::Paused),
+        };
+        let mut count = 0;
+        for job in self.store.list(&filter)? {
+            if self.active().contains_key(&job.id) {
+                continue;
+            }
+            let (Ok(card), Some(runner)) = (self.card(&job.card_id), self.runners.get(&job.cli))
+            else {
+                continue;
+            };
+            if let Some(until) = job.resume_at_ms {
+                self.limit(&job.cli, until);
+            }
+            self.launch(job, card, runner.clone());
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    /// Notes that a worker can't be used until `until_ms`.
+    fn limit(&self, cli: &str, until_ms: u64) {
+        let mut limited = self.limited.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = limited.entry(cli.to_string()).or_default();
+        *entry = (*entry).max(until_ms);
+    }
+
+    /// When `cli` may be used again, if it is at a limit now.
+    fn limited_until(&self, cli: &str) -> Option<u64> {
+        let limited = self.limited.lock().unwrap_or_else(PoisonError::into_inner);
+        limited.get(cli).copied().filter(|until| *until > now_ms())
     }
 
     fn active(&self) -> std::sync::MutexGuard<'_, HashMap<Ulid, watch::Sender<bool>>> {
@@ -319,6 +375,7 @@ impl JobManager {
             usage: job.usage.clone(),
             checked: self.results_path(job.id).is_ok_and(|p| p.exists()),
             ended_ms: job.ended_ms.unwrap_or_else(now_ms),
+            pauses: job.pauses,
         };
         let written = self
             .store
@@ -336,38 +393,127 @@ impl JobManager {
 
     async fn run(
         self: &Arc<Self>,
-        job: Job,
+        mut job: Job,
         card: TaskCard,
         runner: Arc<dyn Runner>,
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<(), JobError> {
-        let slot = self
-            .slots
-            .get(&job.cli)
-            .cloned()
-            .ok_or_else(|| JobError::Runner(format!("no slot for `{}`", job.cli)))?;
-        let _permit = tokio::select! {
-            permit = slot.acquire_owned() => permit.map_err(|e| JobError::State(e.to_string()))?,
-            Ok(_) = cancelled.wait_for(|c| *c) => {
-                return self.finish(job.id, |j| j.status = JobStatus::Cancelled);
+        let stopped = |j: &mut Job| j.status = JobStatus::Cancelled;
+        let mut worktree = None;
+        let (outcome, worktree) = loop {
+            let Some(_permit) = self.turn(&job.cli, &mut cancelled).await? else {
+                return self.finish(job.id, stopped);
+            };
+            let worktree = match worktree.take() {
+                Some(existing) => existing,
+                None => match self.worktree_of(&job) {
+                    Some(existing) => existing,
+                    None => self.repo.create(&card.id, job.attempt)?,
+                },
+            };
+            // Another pitcrew may have picked up the same paused job.
+            let mut claimed = true;
+            job = self.store.update(job.id, |j| {
+                claimed = matches!(j.status, JobStatus::Queued | JobStatus::Paused);
+                if claimed {
+                    j.status = JobStatus::Running;
+                    j.resume_at_ms = None;
+                    j.worktree = Some(worktree.path.clone());
+                    j.branch = Some(worktree.branch.clone());
+                }
+            })?;
+            if !claimed {
+                return Ok(());
             }
-        };
-        let worktree = self.repo.create(&card.id, job.attempt)?;
-        self.store.update(job.id, |j| {
-            j.status = JobStatus::Running;
-            j.worktree = Some(worktree.path.clone());
-            j.branch = Some(worktree.branch.clone());
-        })?;
 
-        let started = Instant::now();
-        let mut outcome = self
-            .work(&job, &card, &worktree, runner, &mut cancelled)
-            .await?;
-        // Our own clock, when the CLI doesn't say how long it took.
-        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        outcome.usage.duration_ms.get_or_insert(elapsed);
+            let started = Instant::now();
+            let mut outcome = self
+                .work(&job, &card, &worktree, runner.clone(), &mut cancelled)
+                .await?;
+            // Our own clock, when the CLI doesn't say how long it took.
+            let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            outcome.usage.duration_ms.get_or_insert(elapsed);
+            let mut usage = job.usage.clone();
+            usage.add(&outcome.usage);
+            outcome.usage = usage;
+            if outcome.session_id.is_none() {
+                outcome.session_id.clone_from(&job.session_id);
+            }
+
+            let at_limit = matches!(
+                outcome.error,
+                Some((ErrorCode::RateLimited | ErrorCode::QuotaExhausted, _))
+            );
+            if !at_limit || job.pauses >= MAX_PAUSES || *cancelled.borrow() {
+                break (outcome, worktree);
+            }
+            job = self.pause(&job, &card, &worktree, outcome)?;
+        };
         self.conclude(&job, &card, &worktree, outcome, cancelled)
             .await
+    }
+
+    /// Waits for a free slot on `cli`, and for any usage limit on it to reset.
+    /// `None` if the job was cancelled while waiting.
+    async fn turn(
+        &self,
+        cli: &str,
+        cancelled: &mut watch::Receiver<bool>,
+    ) -> Result<Option<OwnedSemaphorePermit>, JobError> {
+        let slot = self
+            .slots
+            .get(cli)
+            .cloned()
+            .ok_or_else(|| JobError::Runner(format!("no slot for `{cli}`")))?;
+        loop {
+            if let Some(until) = self.limited_until(cli) {
+                let wait = Duration::from_millis(until.saturating_sub(now_ms()));
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => continue,
+                    Ok(_) = cancelled.wait_for(|c| *c) => return Ok(None),
+                }
+            }
+            let permit = tokio::select! {
+                permit = slot.clone().acquire_owned() =>
+                    permit.map_err(|e| JobError::State(e.to_string()))?,
+                Ok(_) = cancelled.wait_for(|c| *c) => return Ok(None),
+            };
+            // The limit may have been hit while this job waited for a slot.
+            if self.limited_until(cli).is_none() {
+                return Ok(Some(permit));
+            }
+        }
+    }
+
+    /// Saves the work so far and marks the job to continue after the limit.
+    fn pause(
+        &self,
+        job: &Job,
+        card: &TaskCard,
+        worktree: &Worktree,
+        outcome: Outcome,
+    ) -> Result<Job, JobError> {
+        let until = outcome
+            .resets_at_ms
+            .unwrap_or_else(|| now_ms().saturating_add(DEFAULT_PAUSE_MS));
+        self.repo.commit_all(
+            worktree,
+            &format!("pitcrew: checkpoint {} ({})", card.title, card.id),
+        )?;
+        self.limit(&job.cli, until);
+        let job = self.store.update(job.id, |j| {
+            j.status = JobStatus::Paused;
+            j.resume_at_ms = Some(until);
+            j.pauses += 1;
+            j.session_id = outcome.session_id;
+            j.usage = outcome.usage;
+        })?;
+        self.note(
+            &job,
+            "status",
+            json!({"status": job.status, "resume_at_ms": until}),
+        )?;
+        Ok(job)
     }
 
     /// Runs the worker on the card, logging everything it reports.
@@ -379,7 +525,12 @@ impl JobManager {
         runner: Arc<dyn Runner>,
         cancelled: &mut watch::Receiver<bool>,
     ) -> Result<Outcome, JobError> {
-        let prompt = self.prompt(card);
+        // With a session to resume, the worker already knows the task.
+        let prompt = match (job.pauses, &job.session_id) {
+            (0, _) => self.prompt(card),
+            (_, Some(_)) => CONTINUE.to_string(),
+            (_, None) => format!("{}\n{CONTINUE}", self.prompt(card)),
+        };
         self.note(job, "prompt", self.redact(json!({"text": prompt})))?;
         let request = RunRequest {
             prompt,
@@ -389,7 +540,7 @@ impl JobManager {
                 Permission::Full => Permission::Edit,
                 other => other,
             },
-            resume: None,
+            resume: job.session_id.clone(),
             timeout: WORKER_TIMEOUT,
         };
         let (events, mut received) = mpsc::channel::<Event>(64);
@@ -615,7 +766,7 @@ impl JobManager {
         data
     }
 
-    /// Waits until the job ends or `limit` passes, and returns it.
+    /// Waits until the job ends, is paused, or `limit` passes, and returns it.
     pub async fn wait(&self, id: Ulid, limit: Duration) -> Result<Job, JobError> {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
@@ -656,6 +807,7 @@ impl JobManager {
             diffstat,
             acceptance,
             usage: job.usage,
+            resume_at_ms: job.resume_at_ms,
             worktree: job.worktree,
         })
     }
@@ -699,7 +851,10 @@ impl JobManager {
         }
         // Left over from a pitcrew that stopped; nothing is running it.
         self.finish(id, |j| {
-            if matches!(j.status, JobStatus::Queued | JobStatus::Running) {
+            if matches!(
+                j.status,
+                JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+            ) {
                 j.status = JobStatus::Cancelled;
             }
         })

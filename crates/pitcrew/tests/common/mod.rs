@@ -81,5 +81,6 @@ pub fn slow(name: &str) -> FakeRunner {
             },
         )],
         writes: vec![],
+        ..FakeRunner::default()
     }
 }

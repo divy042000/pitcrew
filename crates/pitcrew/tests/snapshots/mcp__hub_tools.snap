@@ -281,6 +281,11 @@ expression: shapes
               "type": "string"
             },
             {
+              "const": "paused",
+              "description": "The worker hit a usage limit and will continue after it resets.",
+              "type": "string"
+            },
+            {
               "const": "succeeded",
               "description": "The worker finished and the acceptance commands passed.",
               "type": "string"

@@ -76,6 +76,24 @@ pub struct Usage {
     pub duration_ms: Option<u64>,
 }
 
+impl Usage {
+    /// Adds what another run of the same job used.
+    pub fn add(&mut self, other: &Self) {
+        let sum = |a: &mut Option<u64>, b: Option<u64>| {
+            if let Some(b) = b {
+                *a = Some(a.unwrap_or(0).saturating_add(b));
+            }
+        };
+        sum(&mut self.input_tokens, other.input_tokens);
+        sum(&mut self.output_tokens, other.output_tokens);
+        sum(&mut self.cache_read_tokens, other.cache_read_tokens);
+        sum(&mut self.duration_ms, other.duration_ms);
+        if let Some(b) = other.cost_usd_estimate {
+            self.cost_usd_estimate = Some(self.cost_usd_estimate.unwrap_or(0.0) + b);
+        }
+    }
+}
+
 /// One thing that happened during a run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -108,8 +126,9 @@ pub enum Event {
     Usage(Usage),
     /// The CLI hit a usage limit.
     RateLimited {
-        /// When the limit resets, if the CLI says.
-        resets_at: Option<String>,
+        /// When the limit resets, in milliseconds since the Unix epoch, if the
+        /// CLI says.
+        resets_at_ms: Option<u64>,
         /// The CLI's message.
         message: String,
     },

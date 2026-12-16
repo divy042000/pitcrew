@@ -365,6 +365,10 @@ pub async fn mcp(dir: &Path) -> Result<()> {
         writeln!(std::io::stderr(), "warning: {warning}")?;
     }
     let jobs = JobManager::open(repo, loaded.config, Vec::new())?;
+    let resumed = jobs.resume_paused()?;
+    if resumed > 0 {
+        writeln!(std::io::stderr(), "resuming {resumed} paused job(s)")?;
+    }
     let service = HubServer::new(jobs)
         .serve((tokio::io::stdin(), tokio::io::stdout()))
         .await?;

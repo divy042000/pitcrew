@@ -3,7 +3,8 @@
 
 use std::fs;
 use std::path::{Component, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use pitcrew_core::{ErrorCode, Event};
@@ -20,6 +21,10 @@ pub struct FakeRunner {
     pub events: Vec<(Duration, Event)>,
     /// Files to create in the working folder, to stand in for a code change.
     pub writes: Vec<(PathBuf, String)>,
+    /// Makes the first run hit a usage limit that resets after this long.
+    pub limit_first: Option<Duration>,
+    /// Every request received, shared between clones.
+    pub requests: Arc<Mutex<Vec<RunRequest>>>,
 }
 
 impl FakeRunner {
@@ -30,8 +35,35 @@ impl FakeRunner {
             name: name.into(),
             events: vec![(Duration::ZERO, Event::Completed { text: text.into() })],
             writes: Vec::new(),
+            ..Self::default()
         }
     }
+}
+
+/// What a run that hits a usage limit reports.
+fn limited(resets_in: Duration) -> Vec<(Duration, Event)> {
+    let resets_at = SystemTime::now() + resets_in;
+    let resets_at_ms = resets_at
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok());
+    let message = "usage limit reached".to_string();
+    [
+        Event::Started {
+            session_id: Some("fake-session".into()),
+            model: None,
+        },
+        Event::RateLimited {
+            resets_at_ms,
+            message: message.clone(),
+        },
+        Event::Failed {
+            code: ErrorCode::RateLimited,
+            message,
+        },
+    ]
+    .map(|e| (Duration::ZERO, e))
+    .into()
 }
 
 #[async_trait]
@@ -70,7 +102,15 @@ impl Runner for FakeRunner {
                     message: e.to_string(),
                 })?;
         }
-        let script = self.events.clone();
+        let first = {
+            let mut seen = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+            seen.push(request.clone());
+            seen.len() == 1
+        };
+        let script = match self.limit_first {
+            Some(wait) if first => limited(wait),
+            _ => self.events.clone(),
+        };
         let (cancel, mut cancelled) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut outcome = Outcome::default();
@@ -148,6 +188,7 @@ mod tests {
                 },
             )],
             writes: vec![],
+            ..FakeRunner::default()
         };
         let (tx, _rx) = mpsc::channel(8);
         let handle = fake.start(request(PathBuf::from(".")), tx).await.unwrap();

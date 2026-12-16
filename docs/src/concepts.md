@@ -10,6 +10,13 @@
 - **Brain:** the shared project memory every CLI can read and search.
 - **Router:** picks a worker by task difficulty and remaining usage.
 
+## Usage limits
+
+When a worker reports a usage limit, its job is **paused**, not moved to another worker. pitcrew
+saves the work so far on the job's branch, waits for the reset (an hour, if the CLI does not say
+when), and continues in the same session. Other jobs for that worker wait too; other workers carry
+on. Waiting happens inside `pitcrew mcp`; if it stops, the next one picks paused jobs up.
+
 ## Ledger
 
 pitcrew records every attempt on your machine: the worker, model, card difficulty and risk, how it

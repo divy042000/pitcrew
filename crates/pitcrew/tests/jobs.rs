@@ -1,16 +1,20 @@
 //! A card goes through a job to a merged change.
 
+// Test helpers: a failure here should stop the test at once.
+#![allow(clippy::unwrap_used)]
+
 mod common;
 
 use std::fs;
 use std::time::Duration;
 
 use common::{card, project, slow, writer};
-use pitcrew::jobs::JobError;
+use pitcrew::jobs::{JobError, JobManager};
 use pitcrew_core::ledger::summarize;
-use pitcrew_core::{Event, JobStatus, Usage};
+use pitcrew_core::{Event, Job, JobStatus, Usage};
 use pitcrew_runners::FakeRunner;
 use pitcrew_store::{JobFilter, Store};
+use ulid::Ulid;
 
 const WAIT: Duration = Duration::from_secs(30);
 /// Succeeds only if the worker's file is there.
@@ -181,4 +185,77 @@ async fn every_attempt_is_recorded_in_the_ledger() {
     );
     assert!(entries.iter().all(|e| e.usage.duration_ms.is_some()));
     assert_eq!(summarize(&entries)[1].tokens_per_accepted, Some(400));
+}
+
+/// Waits until the job has one of the wanted statuses.
+async fn until(jobs: &JobManager, id: Ulid, wanted: JobStatus) -> Job {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let job = jobs.wait(id, Duration::ZERO).await.unwrap();
+        if job.status == wanted {
+            return job;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{job:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_usage_limit_pauses_the_job_and_it_resumes_on_the_same_session() {
+    let mut fake = writer("codex");
+    fake.limit_first = Some(Duration::from_secs(2));
+    let requests = fake.requests.clone();
+    let (dir, jobs) = project("", vec![fake]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    jobs.create_card(&card("C-2", CHECK)).unwrap();
+
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    let paused = until(&jobs, id, JobStatus::Paused).await;
+    assert!(paused.resume_at_ms.is_some());
+    assert!(matches!(
+        jobs.delegate("C-1", "codex", None),
+        Err(JobError::State(_))
+    ));
+    // Another card for the same worker waits for the reset too.
+    let other = jobs.delegate("C-2", "codex", None).unwrap().id;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    let done = until(&jobs, id, JobStatus::Succeeded).await;
+    until(&jobs, other, JobStatus::Succeeded).await;
+    assert_eq!(done.pauses, 1);
+    assert_eq!(done.cli, "codex");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let resumed = requests
+        .iter()
+        .find(|r| r.resume.as_deref() == Some("fake-session"))
+        .unwrap();
+    assert!(resumed.prompt.starts_with("Continue the task"));
+    drop(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_job_can_be_cancelled_or_picked_up_later() {
+    let mut fake = writer("codex");
+    fake.limit_first = Some(Duration::from_secs(600));
+    let (_dir, jobs) = project("", vec![fake]);
+    jobs.create_card(&card("C-1", CHECK)).unwrap();
+    let id = jobs.delegate("C-1", "codex", None).unwrap().id;
+    until(&jobs, id, JobStatus::Paused).await;
+    jobs.cancel(id).unwrap();
+    until(&jobs, id, JobStatus::Cancelled).await;
+
+    // A job left paused by a process that has gone is picked up by the next one.
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    jobs.create_card(&card("C-2", CHECK)).unwrap();
+    let mut left = Job::new("C-2", "codex", 1);
+    left.status = JobStatus::Paused;
+    left.pauses = 1;
+    Store::open(&dir.path().join(".pitcrew/pitcrew.db"))
+        .unwrap()
+        .insert(&left)
+        .unwrap();
+    assert_eq!(jobs.resume_paused().unwrap(), 1);
+    until(&jobs, left.id, JobStatus::Succeeded).await;
 }

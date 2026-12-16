@@ -133,7 +133,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Wait until a job ends or timeout_s passes (at most 50), and return its status. Use this instead of polling."
+        description = "Wait until a job ends, pauses at a usage limit, or timeout_s passes (at most 50), and return its status. A paused job continues by itself; give it other work meanwhile."
     )]
     async fn job_wait(&self, Parameters(a): Parameters<WaitArgs>) -> Reply {
         let limit = Duration::from_secs(a.timeout_s.unwrap_or(MAX_WAIT_S).min(MAX_WAIT_S));

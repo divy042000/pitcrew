@@ -39,6 +39,9 @@ pub struct LedgerEntry {
     pub checked: bool,
     /// When it ended, or was merged.
     pub ended_ms: u64,
+    /// Times a usage limit paused it.
+    #[serde(default)]
+    pub pauses: u32,
 }
 
 impl LedgerEntry {
@@ -176,6 +179,7 @@ mod tests {
             },
             checked: true,
             ended_ms: 0,
+            pauses: 0,
         }
     }
 

@@ -15,6 +15,8 @@ pub enum JobStatus {
     Queued,
     /// The worker is running.
     Running,
+    /// The worker hit a usage limit and will continue after it resets.
+    Paused,
     /// The worker finished and the acceptance commands passed.
     Succeeded,
     /// The worker or an acceptance command failed.
@@ -44,12 +46,12 @@ impl JobStatus {
     #[must_use]
     pub fn can_become(self, to: Self) -> bool {
         use JobStatus::{
-            Approved, Cancelled, Failed, Merged, Queued, Rejected, Running, Succeeded,
+            Approved, Cancelled, Failed, Merged, Paused, Queued, Rejected, Running, Succeeded,
         };
         matches!(
             (self, to),
-            (Queued, Running | Cancelled | Failed)
-                | (Running, Succeeded | Failed | Cancelled)
+            (Queued | Paused, Running | Cancelled | Failed)
+                | (Running, Succeeded | Failed | Cancelled | Paused)
                 | (Succeeded, Approved | Rejected)
                 | (Approved, Merged)
         )
@@ -61,6 +63,7 @@ impl JobStatus {
         match self {
             Self::Queued => "queued",
             Self::Running => "running",
+            Self::Paused => "paused",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -102,6 +105,12 @@ pub struct Job {
     pub error: Option<ErrorCode>,
     /// The worker's final message, or the failure detail.
     pub summary: Option<String>,
+    /// When a paused job will continue, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub resume_at_ms: Option<u64>,
+    /// Times a usage limit has paused it.
+    #[serde(default)]
+    pub pauses: u32,
 }
 
 impl Job {
@@ -124,6 +133,8 @@ impl Job {
             usage: Usage::default(),
             error: None,
             summary: None,
+            resume_at_ms: None,
+            pauses: 0,
         }
     }
 
