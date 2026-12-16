@@ -8,3 +8,4 @@
 .pitcrew/worktrees/
 .pitcrew/logs/
 .pitcrew/*.db
+/docs/book/

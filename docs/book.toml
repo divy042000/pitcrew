@@ -1,0 +1,11 @@
+[book]
+title = "pitcrew"
+authors = ["The pitcrew Contributors"]
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/divy042000/pitcrew"
