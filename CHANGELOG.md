@@ -15,3 +15,4 @@ All notable changes to this project are documented here. The format follows
   `pitcrew schema card|config`.
 - Job database (SQLite) and append-only run log.
 - Git worktree per job, with diff, merge and conflict reporting.
+- Runner interface, process-tree control and a fake runner for tests.
