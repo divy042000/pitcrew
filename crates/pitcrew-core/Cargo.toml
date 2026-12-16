@@ -1,0 +1,14 @@
+[package]
+name = "pitcrew-core"
+description = "Core types for pitcrew: task cards, jobs, events and configuration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

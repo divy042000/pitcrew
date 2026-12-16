@@ -9,3 +9,4 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Licences, contributing guide, code of conduct, security policy and issue templates.
+- Rust workspace with empty crates, and CI on Linux, Windows and macOS.
