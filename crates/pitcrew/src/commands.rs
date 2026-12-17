@@ -24,7 +24,7 @@ use crate::breaker;
 use crate::charter;
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
-use crate::mcp::HubServer;
+use crate::mcp::{HubServer, WorkerServer};
 
 /// The config file name, at the top of the repository.
 pub const CONFIG_FILE: &str = "pitcrew.toml";
@@ -628,6 +628,17 @@ pub fn charter_status(dir: &Path, out: &mut impl Write) -> Result<()> {
             "not approved: review {CONFIG_FILE}, then run `pitcrew charter approve`"
         )?;
     }
+    Ok(())
+}
+
+/// Serves the worker tools (brain read, search and notes) on standard input and
+/// output until the worker leaves.
+pub async fn mcp_worker(dir: &Path) -> Result<()> {
+    let repo = Repo::discover(dir)?;
+    let service = WorkerServer::new(repo.root().to_path_buf())
+        .serve((tokio::io::stdin(), tokio::io::stdout()))
+        .await?;
+    service.waiting().await?;
     Ok(())
 }
 

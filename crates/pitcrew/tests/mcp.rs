@@ -94,3 +94,65 @@ async fn a_hub_can_run_a_card_from_start_to_merge() {
     client.cancel().await.unwrap();
     server.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_can_look_things_up_and_leave_notes_but_nothing_else() {
+    use pitcrew::mcp::WorkerServer;
+    let (dir, _jobs) = project("", vec![]);
+    let brain = dir.path().join(".pitcrew/brain");
+    std::fs::write(brain.join("prd.md"), "Orders are paginated with a cursor.").unwrap();
+    let (server_side, client_side) = tokio::io::duplex(1 << 20);
+    let root = dir.path().to_path_buf();
+    tokio::spawn(async move {
+        WorkerServer::new(root)
+            .serve(server_side)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let client = ().serve(client_side).await.unwrap();
+
+    let mut tools = client.list_all_tools().await.unwrap();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    let shapes: Vec<Value> = tools
+        .iter()
+        .map(|t| json!({"name": t.name, "input": t.input_schema}))
+        .collect();
+    insta::assert_json_snapshot!("worker_tools", shapes);
+
+    let read = ok(&client, "brain_read", json!({"path": "prd.md"})).await;
+    assert!(read["text"].as_str().unwrap().contains("cursor"));
+    let (failed, text) = call(&client, "brain_read", json!({"path": "../Cargo.toml"})).await;
+    assert!(failed, "{text}");
+
+    let found = ok(
+        &client,
+        "brain_search",
+        json!({"query": "cursor pagination"}),
+    )
+    .await;
+    assert_eq!(found[0]["path"], "brain/prd.md");
+
+    let saved = ok(
+        &client,
+        "note_write",
+        json!({"name": "pagination", "text": "Cursors are opaque strings."}),
+    )
+    .await;
+    assert_eq!(saved["saved"], "notes/pagination.md");
+    assert_eq!(
+        std::fs::read_to_string(brain.join("notes/pagination.md")).unwrap(),
+        "Cursors are opaque strings."
+    );
+    let (failed, _) = call(&client, "note_write", json!({"name": "../x", "text": "no"})).await;
+    assert!(failed);
+    let (failed, _) = call(
+        &client,
+        "note_write",
+        json!({"name": "big", "text": "x".repeat(20_001)}),
+    )
+    .await;
+    assert!(failed);
+}

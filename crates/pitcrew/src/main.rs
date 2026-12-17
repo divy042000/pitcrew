@@ -91,8 +91,12 @@ enum Command {
         #[arg(long, default_value_t = 7)]
         days: u64,
     },
-    /// Serve the hub tools over MCP (your hub runs this).
-    Mcp,
+    /// Serve tools over MCP: the hub's by default, a worker's with `--role worker`.
+    Mcp {
+        /// Who is connecting.
+        #[arg(long, value_parser = ["hub", "worker"], default_value = "hub")]
+        role: String,
+    },
     /// A stand-in worker used by tests.
     #[command(hide = true)]
     FakeWorker {
@@ -168,7 +172,8 @@ async fn main() -> anyhow::Result<()> {
             commands::config_check(&dir, &mut out)?;
         }
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
-        Command::Mcp => commands::mcp(&dir).await?,
+        Command::Mcp { role } if role == "worker" => commands::mcp_worker(&dir).await?,
+        Command::Mcp { .. } => commands::mcp(&dir).await?,
         Command::FakeWorker { write } => {
             commands::fake_worker(write.as_deref(), std::io::stdin().lock(), &mut out)?;
         }

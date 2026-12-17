@@ -1,5 +1,6 @@
 //! The tools pitcrew gives the hub, served over MCP.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -288,3 +289,120 @@ impl HubServer {
 #[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for HubServer {}
+
+/// Longest note a worker may leave.
+const NOTE_CHARS: usize = 20_000;
+/// Most search hits returned at once.
+const MAX_HITS: usize = 20;
+
+/// Arguments for `brain_read`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReadArgs {
+    /// A file in the brain, such as `prd.md` or `summaries/C-1.md`. A `#heading`
+    /// after the name is ignored.
+    pub path: String,
+}
+
+/// Arguments for `brain_search`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SearchArgs {
+    /// What to look for: words from a task, a function name or an error.
+    pub query: String,
+    /// How many results, at most 20; 8 when absent.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Arguments for `note_write`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct NoteArgs {
+    /// A short name: letters, digits, `-` and `_`.
+    pub name: String,
+    /// What to remember, at most 20000 characters.
+    pub text: String,
+}
+
+/// The MCP server workers connect to: they can look things up and leave notes,
+/// and can do nothing else. No job, merge or configuration tools.
+#[derive(Clone)]
+pub struct WorkerServer {
+    root: PathBuf,
+    tool_router: ToolRouter<WorkerServer>,
+}
+
+/// A plain failure message the model can act on.
+fn refusal(message: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message.into())])
+}
+
+#[tool_router]
+impl WorkerServer {
+    /// Serves the brain of the project at `root`.
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn brain(&self) -> PathBuf {
+        self.root.join(".pitcrew/brain")
+    }
+
+    #[tool(
+        description = "Read a file from the project brain, such as prd.md, conventions.md or summaries/<card>.md."
+    )]
+    async fn brain_read(&self, Parameters(a): Parameters<ReadArgs>) -> Reply {
+        match pitcrew_brain::read(&self.brain(), &a.path) {
+            Some(text) => reply(Ok::<_, JobError>(json!({"path": a.path, "text": text}))),
+            None => Ok(refusal(format!("`{}` isn't in the brain", a.path))),
+        }
+    }
+
+    #[tool(
+        description = "Search the brain and the repository's files and symbols. Use it instead of exploring."
+    )]
+    async fn brain_search(&self, Parameters(a): Parameters<SearchArgs>) -> Reply {
+        let outline = pitcrew_brain::map::outline(&self.root).unwrap_or_default();
+        match pitcrew_brain::search::Index::build(&self.brain(), &outline) {
+            Ok(index) => {
+                let limit = a.limit.unwrap_or(8).min(MAX_HITS);
+                reply(Ok::<_, JobError>(index.search(&a.query, limit)))
+            }
+            Err(e) => Ok(refusal(format!("couldn't read the brain: {e}"))),
+        }
+    }
+
+    #[tool(
+        description = "Leave a note in the brain for later workers: something you learned about the project that the next worker should know."
+    )]
+    async fn note_write(&self, Parameters(a): Parameters<NoteArgs>) -> Reply {
+        if !pitcrew_core::card::is_valid_id(&a.name) {
+            return Ok(refusal(
+                "the name may only hold letters, digits, `-` and `_`",
+            ));
+        }
+        if a.text.chars().count() > NOTE_CHARS {
+            return Ok(refusal(format!(
+                "a note may hold at most {NOTE_CHARS} characters"
+            )));
+        }
+        let path = self.brain().join("notes").join(format!("{}.md", a.name));
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, &a.text));
+        match written {
+            Ok(()) => reply(Ok::<_, JobError>(
+                json!({"saved": format!("notes/{}.md", a.name)}),
+            )),
+            Err(e) => Ok(refusal(format!("couldn't save the note: {e}"))),
+        }
+    }
+}
+
+// The macro writes `async` functions that have nothing to await.
+#[allow(clippy::unused_async_trait_impl)]
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for WorkerServer {}
