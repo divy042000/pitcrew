@@ -51,6 +51,11 @@ the role's first staff member whose worker is turned on and not at a usage limit
 attempts at a level that failed or were rejected, the card goes to that level's `escalate_to`;
 when the top level has failed twice, `delegate` says the card needs re-planning.
 
+The lowest rung of a ladder (an engineer that escalates upwards and that nothing escalates to)
+only takes fully specified cards: `files_in_scope`, acceptance commands, and `contracts` or
+`frozen_tests`. A vaguer card is refused with a list of what is missing, so the smallest models
+aren't asked to make design decisions.
+
 ```toml
 [org.cto]
 kind = "principal"        # principal, manager, lead, engineer, qa or reviewer

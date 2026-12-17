@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use pitcrew_core::org::{RoleKind, assign};
+use pitcrew_core::org::{RoleKind, assign, entry_levels};
 use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
@@ -495,6 +495,9 @@ impl JobManager {
             })?;
         }
         let found = &roles[level];
+        if entry_levels(roles).contains(&level) {
+            Self::spelled_out(&self.card(card_id)?, level)?;
+        }
         let ready = |cli: &str| {
             cli != self.config.hub
                 && self.config.runner(cli).enabled == Some(true)
@@ -512,6 +515,30 @@ impl JobManager {
             Purpose::Build,
             Some(level.to_string()),
         )
+    }
+
+    /// Refuses a card that leaves too much to the smallest models: it must name
+    /// its files and its checks, and fix an interface or its tests.
+    fn spelled_out(card: &TaskCard, level: &str) -> Result<(), JobError> {
+        let mut missing = Vec::new();
+        if card.files_in_scope.is_empty() {
+            missing.push("files_in_scope");
+        }
+        if card.acceptance.commands.iter().all(|c| c.trim().is_empty()) {
+            missing.push("acceptance commands");
+        }
+        if card.contracts.is_empty() && card.frozen_tests.is_empty() {
+            missing.push("contracts or frozen_tests");
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(JobError::Card(format!(
+            "card `{}` isn't specific enough for `{level}`, the lowest level; it is missing {}. \
+             Add them, or delegate it to a higher level",
+            card.id,
+            missing.join(", ")
+        )))
     }
 
     /// Asks `cli` to write the card's tests at `frozen_tests`, before any code

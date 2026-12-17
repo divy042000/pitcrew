@@ -8,7 +8,7 @@ mod common;
 use std::time::Duration;
 
 use common::{card, project, writer};
-use pitcrew_core::JobStatus;
+use pitcrew_core::{Contract, JobStatus, TaskCard};
 use pitcrew_runners::FakeRunner;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -35,6 +35,17 @@ staff = ["codex:big"]
 reports_to = "lead"
 "#;
 
+/// A card spelled out enough for the lowest level: files, a check and a contract.
+fn mechanical(id: &str, command: &str) -> TaskCard {
+    let mut c = card(id, command);
+    c.contracts = vec![Contract {
+        kind: "file".into(),
+        name: "out.txt".into(),
+        shape: "contains hello".into(),
+    }];
+    c
+}
+
 /// A worker that does nothing, so the card's check fails.
 fn idle(name: &str) -> FakeRunner {
     FakeRunner::succeeding(name, "did nothing")
@@ -43,7 +54,7 @@ fn idle(name: &str) -> FakeRunner {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_staff_member_gets_the_card() {
     let (_dir, jobs) = project(ORG, vec![writer("agy"), writer("codex")]);
-    jobs.create_card(&card("R-1", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-1", CHECK)).unwrap();
     let job = jobs.delegate_role("R-1", "sde1").unwrap();
     assert_eq!(job.cli, "agy");
     assert_eq!(job.model.as_deref(), Some("flash"));
@@ -61,8 +72,8 @@ async fn staff_at_a_usage_limit_are_skipped() {
     let mut agy = writer("agy");
     agy.limit_first = Some(Duration::from_secs(300));
     let (_dir, jobs) = project(ORG, vec![agy, writer("codex")]);
-    jobs.create_card(&card("R-2", CHECK)).unwrap();
-    jobs.create_card(&card("R-3", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-2", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-3", CHECK)).unwrap();
 
     let first = jobs.delegate_role("R-2", "sde1").unwrap();
     assert_eq!(first.cli, "agy");
@@ -79,7 +90,7 @@ async fn staff_at_a_usage_limit_are_skipped() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_failures_move_the_card_up_a_level() {
     let (_dir, jobs) = project(ORG, vec![idle("agy"), writer("codex")]);
-    jobs.create_card(&card("R-4", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-4", CHECK)).unwrap();
     for _ in 0..2 {
         let job = jobs.delegate_role("R-4", "sde1").unwrap();
         assert_eq!(job.role.as_deref(), Some("sde1"));
@@ -103,7 +114,7 @@ async fn two_failures_move_the_card_up_a_level() {
 #[tokio::test(flavor = "multi_thread")]
 async fn failing_at_every_level_needs_replanning() {
     let (_dir, jobs) = project(ORG, vec![idle("agy"), idle("codex")]);
-    jobs.create_card(&card("R-5", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-5", CHECK)).unwrap();
     for _ in 0..4 {
         let job = jobs.delegate_role("R-5", "sde1").unwrap();
         jobs.wait(job.id, WAIT).await.unwrap();
@@ -115,9 +126,33 @@ async fn failing_at_every_level_needs_replanning() {
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_roles_and_principals_are_refused() {
     let (_dir, jobs) = project(ORG, vec![writer("agy"), writer("codex")]);
-    jobs.create_card(&card("R-6", CHECK)).unwrap();
+    jobs.create_card(&mechanical("R-6", CHECK)).unwrap();
     let unknown = jobs.delegate_role("R-6", "cto").unwrap_err();
     assert!(unknown.to_string().contains("no role `cto`"), "{unknown}");
     let principal = jobs.delegate_role("R-6", "svp").unwrap_err();
     assert!(principal.to_string().contains("principal"), "{principal}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lowest_level_only_takes_fully_specified_cards() {
+    let (_dir, jobs) = project(ORG, vec![writer("agy"), writer("codex")]);
+    let mut vague = card("S-1", CHECK);
+    vague.files_in_scope.clear();
+    vague.acceptance.commands = vec![];
+    vague.acceptance.criteria = vec!["it works".into()];
+    jobs.create_card(&vague).unwrap();
+    let error = jobs.delegate_role("S-1", "sde1").unwrap_err();
+    let text = error.to_string();
+    for missing in [
+        "files_in_scope",
+        "acceptance commands",
+        "contracts or frozen_tests",
+    ] {
+        assert!(text.contains(missing), "{text}");
+    }
+    // The higher level has no such rule.
+    assert!(jobs.delegate_role("S-1", "sde2").is_ok());
+
+    jobs.create_card(&mechanical("S-2", CHECK)).unwrap();
+    assert!(jobs.delegate_role("S-2", "sde1").is_ok());
 }

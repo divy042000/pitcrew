@@ -64,6 +64,26 @@ pub fn assign(role: &Role, available: impl Fn(&str) -> bool) -> Option<(&str, &s
         .find(|(cli, _)| available(cli))
 }
 
+/// The bottom rung of each engineer ladder: engineers that escalate upwards and
+/// that no other role escalates to. Cards start here, so they must be spelled
+/// out for the smallest models.
+#[must_use]
+pub fn entry_levels(roles: &BTreeMap<String, Role>) -> Vec<&str> {
+    let escalated_to: BTreeSet<&str> = roles
+        .values()
+        .filter_map(|r| r.escalate_to.as_deref())
+        .collect();
+    roles
+        .iter()
+        .filter(|(name, r)| {
+            r.kind == RoleKind::Engineer
+                && r.escalate_to.is_some()
+                && !escalated_to.contains(name.as_str())
+        })
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
 /// Follows one link from role to role, returning the names passed through, or
 /// an error naming the problem.
 fn chain<'a>(
@@ -184,6 +204,16 @@ mod tests {
             ("lead".into(), role(RoleKind::Lead, "codex:mid")),
             ("sde1".into(), role(RoleKind::Engineer, "agy:flash")),
         ])
+    }
+
+    #[test]
+    fn entry_levels_are_the_bottom_of_a_ladder() {
+        let mut roles = org();
+        // One engineer and no ladder: nothing to start below.
+        assert_eq!(entry_levels(&roles).len(), 0);
+        roles.insert("sde2".into(), role(RoleKind::Engineer, "codex:big"));
+        roles.get_mut("sde1").unwrap().escalate_to = Some("sde2".into());
+        assert_eq!(entry_levels(&roles), ["sde1"]);
     }
 
     fn run(org: &BTreeMap<String, Role>) -> Result<Vec<String>, String> {
