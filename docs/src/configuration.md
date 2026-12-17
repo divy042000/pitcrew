@@ -170,3 +170,20 @@ With `sparse_max_files` above 0, a card that names that many files or fewer gets
 only the folders those files are in (plus the files at the top of the project). If one of its
 checks then fails with a "file not found" message, pitcrew widens the worktree to everything, once,
 records a `widened` event and runs the checks again.
+
+## Usage windows
+
+CLIs don't say how much allowance is left, so pitcrew learns it. It counts the tokens it sends to
+each CLI in the current window (uncached input once, cached input a tenth, output five times), and
+each time the CLI says its limit was reached it notes that count. The estimated allowance is the
+median of the last 20 hits. Until the first hit pitcrew only knows what it has used, and
+`pitcrew stats` shows "learning". The counts are kept in `.pitcrew/pitcrew.db`, so they survive
+restarts.
+
+```toml
+[usage]
+window_hours = 5
+
+[usage.weights]
+"codex:big-model" = 2.0   # a model whose tokens use the allowance faster
+```

@@ -504,3 +504,40 @@ async fn a_failure_that_is_not_about_a_missing_file_is_not_widened() {
     assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
     assert!(!log_text(dir.path()).contains("\"widened\""));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_hit_is_learned_and_kept_across_restarts() {
+    let mut fake = writer("codex");
+    fake.limit_first = Some(Duration::from_secs(1));
+    let (dir, jobs) = project("", vec![fake]);
+    jobs.create_card(&card("L-1", CHECK)).unwrap();
+    let id = jobs.delegate("L-1", "codex", None).unwrap().id;
+    until(&jobs, id, JobStatus::Succeeded).await;
+    drop(jobs);
+
+    // A new process reads what the old one learned.
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    let window = store.get_window("codex").unwrap().unwrap();
+    assert_eq!(window.limit_samples, vec![1000.0]);
+    assert_eq!(window.allowance(), Some(1000.0));
+    assert!(store.get_window("claude").unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_weight_scales_what_is_counted() {
+    let mut fake = writer("codex");
+    fake.limit_first = Some(Duration::from_secs(1));
+    let (dir, jobs) = project("[usage.weights]\n\"codex:big\" = 2.0\n", vec![fake]);
+    jobs.create_card(&card("L-2", CHECK)).unwrap();
+    let id = jobs
+        .delegate("L-2", "codex", Some("big".to_string()))
+        .unwrap()
+        .id;
+    until(&jobs, id, JobStatus::Succeeded).await;
+    drop(jobs);
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    assert_eq!(
+        store.get_window("codex").unwrap().unwrap().limit_samples,
+        vec![2000.0]
+    );
+}

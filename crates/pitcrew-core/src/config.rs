@@ -203,6 +203,30 @@ impl Charter {
     }
 }
 
+/// How usage windows are counted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageSettings {
+    /// Hours in a usage window.
+    #[serde(default = "default_window_hours")]
+    pub window_hours: u64,
+    /// How much a model's tokens count for, by `"cli:model"`. 1.0 when absent.
+    #[serde(default)]
+    pub weights: BTreeMap<String, f64>,
+}
+
+fn default_window_hours() -> u64 {
+    5
+}
+
+impl Default for UsageSettings {
+    fn default() -> Self {
+        Self {
+            window_hours: default_window_hours(),
+            weights: BTreeMap::new(),
+        }
+    }
+}
+
 /// Settings for the shared brain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BrainSettings {
@@ -244,7 +268,7 @@ pub struct Logs {
 }
 
 /// The contents of `pitcrew.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
     /// Format version.
     #[serde(default = "default_version")]
@@ -267,6 +291,9 @@ pub struct Config {
     /// Shared brain settings.
     #[serde(default)]
     pub brain: BrainSettings,
+    /// How usage windows are counted.
+    #[serde(default)]
+    pub usage: UsageSettings,
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,
@@ -296,6 +323,7 @@ impl Default for Config {
             routing: Routing::default(),
             logs: Logs::default(),
             brain: BrainSettings::default(),
+            usage: UsageSettings::default(),
             verify: Verify::default(),
             charter: Charter::default(),
             org: BTreeMap::new(),

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
 use pitcrew_core::ledger::escalation_rate;
 use pitcrew_core::org::{RoleKind, assign, entry_levels};
+use pitcrew_core::quota::{Window, weigh};
 use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
@@ -215,6 +216,8 @@ pub struct JobManager {
     active: Mutex<HashMap<Ulid, watch::Sender<bool>>>,
     /// Workers at a usage limit, with when each may be used again.
     limited: Mutex<HashMap<String, u64>>,
+    /// Held while a usage window is read, changed and saved.
+    windows: Mutex<()>,
     /// The charter as it was when this process started. Autonomy only counts
     /// while the approved charter is still exactly this one.
     charter: Option<String>,
@@ -252,6 +255,7 @@ impl JobManager {
             slots,
             active: Mutex::default(),
             limited: Mutex::default(),
+            windows: Mutex::default(),
             charter,
         }))
     }
@@ -398,6 +402,7 @@ impl JobManager {
         let outcome = self
             .work(&job, &card, &worktree, runner, &mut cancelled)
             .await?;
+        self.count_usage(&job, &outcome);
         if let Some((code, message)) = outcome.error {
             if matches!(code, ErrorCode::RateLimited | ErrorCode::QuotaExhausted) {
                 let until = outcome
@@ -945,6 +950,7 @@ impl JobManager {
             let mut outcome = self
                 .work(&job, &card, &worktree, runner.clone(), &mut cancelled)
                 .await?;
+            self.count_usage(&job, &outcome);
             // Our own clock, when the CLI doesn't say how long it took.
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             outcome.usage.duration_ms.get_or_insert(elapsed);
@@ -966,6 +972,31 @@ impl JobManager {
         };
         self.conclude(&job, &card, &worktree, outcome, cancelled)
             .await
+    }
+
+    /// Adds one run to its CLI's usage window, and notes a limit if it hit one.
+    /// A failure to keep the window is not a failure of the job.
+    fn count_usage(&self, job: &Job, outcome: &Outcome) {
+        let now = now_ms();
+        let weight = job
+            .model
+            .as_ref()
+            .and_then(|m| self.config.usage.weights.get(&format!("{}:{m}", job.cli)))
+            .copied()
+            .unwrap_or(1.0);
+        let _guard = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+        let length = self.config.usage.window_hours.saturating_mul(3_600_000);
+        let loaded = self.store.get_window(&job.cli).ok().flatten();
+        let mut window = loaded.unwrap_or_else(|| Window::new(&job.cli, length, now));
+        window.length_ms = length;
+        window.record(weigh(&outcome.usage, weight), now);
+        if matches!(
+            outcome.error,
+            Some((ErrorCode::RateLimited | ErrorCode::QuotaExhausted, _))
+        ) {
+            window.limit_hit(now, outcome.resets_at_ms);
+        }
+        let _ = self.store.put_window(&window);
     }
 
     /// Whether the card gets a worktree with only the folders it needs.

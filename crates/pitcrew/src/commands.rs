@@ -339,13 +339,15 @@ pub fn status(dir: &Path, out: &mut impl Write) -> Result<()> {
 /// How each worker has done, from the ledger.
 pub fn stats(dir: &Path, out: &mut impl Write) -> Result<()> {
     let db = Repo::discover(dir)?.root().join(".pitcrew/pitcrew.db");
-    let entries = if db.exists() {
-        Store::open(&db)?.ledger()?
+    let (entries, windows) = if db.exists() {
+        let store = Store::open(&db)?;
+        (store.ledger()?, store.windows()?)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     if entries.is_empty() {
         writeln!(out, "no finished attempts yet")?;
+        usage_section(&windows, out)?;
         return Ok(());
     }
     writeln!(
@@ -376,6 +378,32 @@ pub fn stats(dir: &Path, out: &mut impl Write) -> Result<()> {
         .filter(|e| e.accepted() && e.ended_ms >= week_ago)
         .count();
     writeln!(out, "\ntasks accepted in the last 7 days: {recent}")?;
+    usage_section(&windows, out)
+}
+
+/// How much of each CLI's window has been used, and what pitcrew has learned
+/// about its allowance.
+fn usage_section(windows: &[pitcrew_core::quota::Window], out: &mut impl Write) -> Result<()> {
+    if windows.is_empty() {
+        return Ok(());
+    }
+    writeln!(out, "\nusage in the current window (weighted tokens)")?;
+    let now = now_ms();
+    for w in windows {
+        let ended = now >= w.ends_ms();
+        let used = if ended { 0.0 } else { w.used };
+        let allowance = w.allowance().map_or_else(
+            || "learning (no limit hit yet)".to_string(),
+            |a| format!("about {a:.0} before the limit"),
+        );
+        let resets = if ended {
+            "a new window has started".to_string()
+        } else {
+            let minutes = w.ends_ms().saturating_sub(now) / 60_000;
+            format!("resets in {}h {:02}m", minutes / 60, minutes % 60)
+        };
+        writeln!(out, "  {:<8}  used {used:.0}; {allowance}; {resets}", w.cli)?;
+    }
     Ok(())
 }
 

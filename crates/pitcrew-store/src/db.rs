@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use pitcrew_core::quota::Window;
 use pitcrew_core::{Job, JobStatus, LedgerEntry, TransitionError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use ulid::Ulid;
@@ -20,6 +21,10 @@ CREATE INDEX jobs_card ON jobs(card_id);
 CREATE INDEX jobs_status ON jobs(status);",
     "CREATE TABLE ledger (
     job_id     TEXT PRIMARY KEY,
+    data       TEXT NOT NULL
+);",
+    "CREATE TABLE windows (
+    cli        TEXT PRIMARY KEY,
     data       TEXT NOT NULL
 );",
 ];
@@ -150,6 +155,35 @@ impl Store {
             "INSERT INTO ledger (job_id, data) VALUES (?1, ?2)
              ON CONFLICT(job_id) DO UPDATE SET data = excluded.data",
             params![entry.job_id.to_string(), serde_json::to_string(entry)?],
+        )?;
+        Ok(())
+    }
+
+    /// The usage window kept for a CLI.
+    pub fn get_window(&self, cli: &str) -> Result<Option<Window>, StoreError> {
+        let data: Option<String> = self
+            .conn()
+            .query_row("SELECT data FROM windows WHERE cli = ?1", [cli], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        data.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
+    }
+
+    /// Every kept usage window, by CLI name.
+    pub fn windows(&self) -> Result<Vec<Window>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT data FROM windows ORDER BY cli")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// Keeps a CLI's usage window, replacing the earlier one.
+    pub fn put_window(&self, window: &Window) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO windows (cli, data) VALUES (?1, ?2)
+             ON CONFLICT(cli) DO UPDATE SET data = excluded.data",
+            params![window.cli, serde_json::to_string(window)?],
         )?;
         Ok(())
     }

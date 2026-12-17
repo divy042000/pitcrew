@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use pitcrew_core::{ErrorCode, Event};
+use pitcrew_core::{ErrorCode, Event, Usage};
 use tokio::sync::{mpsc, watch};
 
 use crate::runner::{Canceller, Outcome, Probe, RunError, RunHandle, RunRequest, Runner, SignedIn};
@@ -53,6 +53,10 @@ fn limited(resets_in: Duration) -> Vec<(Duration, Event)> {
             session_id: Some("fake-session".into()),
             model: None,
         },
+        Event::Usage(Usage {
+            input_tokens: Some(1000),
+            ..Usage::default()
+        }),
         Event::RateLimited {
             resets_at_ms,
             message: message.clone(),
