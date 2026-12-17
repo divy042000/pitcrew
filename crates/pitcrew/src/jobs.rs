@@ -530,6 +530,22 @@ impl JobManager {
         // Checked again because the card file may have been edited by hand.
         self.allowed(&card)?;
         let runner = self.worker(cli)?;
+        if purpose == Purpose::Build && !card.frozen_tests.is_empty() {
+            let merged = self
+                .store
+                .list(&JobFilter {
+                    card_id: Some(card.id.clone()),
+                    status: Some(JobStatus::Merged),
+                })?
+                .iter()
+                .any(|j| j.purpose == Purpose::Tests);
+            if !merged {
+                return Err(JobError::State(format!(
+                    "card `{}` has frozen tests; write and merge them first (write_tests)",
+                    card.id
+                )));
+            }
+        }
         for dependency in &card.depends_on {
             let filter = JobFilter {
                 card_id: Some(dependency.clone()),
@@ -958,12 +974,22 @@ impl JobManager {
         let forbidden = if tests {
             tests_problem(card, &changes)
         } else {
-            (!touched.is_empty()).then(|| {
-                format!(
+            let frozen: Vec<&str> = changes
+                .iter()
+                .map(|c| c.path.as_str())
+                .filter(|path| card.frozen_tests.iter().any(|e| is_within(path, e)))
+                .collect();
+            let mut problems = Vec::new();
+            if !touched.is_empty() {
+                problems.push(format!(
                     "changed files the card says not to change: {}",
                     touched.join(", ")
-                )
-            })
+                ));
+            }
+            if !frozen.is_empty() {
+                problems.push(format!("changed frozen tests: {}", frozen.join(", ")));
+            }
+            (!problems.is_empty()).then(|| problems.join("; "))
         };
         let (rated, reasons) = classify(&changes, &self.config.charter.protected);
         let rated = rated.max(card.risk);
@@ -1123,7 +1149,12 @@ impl JobManager {
         );
         section(
             "Do not change these; a change to them fails the task:",
-            &card.do_not_change,
+            &card
+                .do_not_change
+                .iter()
+                .chain(&card.frozen_tests)
+                .cloned()
+                .collect::<Vec<_>>(),
         );
         let contracts: Vec<String> = card
             .contracts

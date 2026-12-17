@@ -71,3 +71,60 @@ async fn a_card_without_frozen_tests_is_refused() {
     let error = jobs.write_tests("T-4", "codex", None).unwrap_err();
     assert!(error.to_string().contains("frozen_tests"), "{error}");
 }
+
+fn coder(name: &str, extra: &[(&str, &str)]) -> FakeRunner {
+    let mut fake = FakeRunner::succeeding(name, "built it");
+    fake.writes = vec![("out.txt".into(), "hello\n".into())];
+    fake.writes
+        .extend(extra.iter().map(|(p, t)| ((*p).into(), (*t).into())));
+    fake
+}
+
+/// A card whose check passes once `out.txt` exists, with its tests frozen.
+fn buildable(id: &str) -> TaskCard {
+    let mut c = card(id, "git cat-file -e HEAD:out.txt");
+    c.frozen_tests = vec!["tests/a.txt".into()];
+    c
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_code_waits_for_the_tests() {
+    let (_dir, jobs) = project("", vec![qa(&["tests/a.txt"]), coder("agy", &[])]);
+    jobs.create_card(&buildable("B-1")).unwrap();
+    let error = jobs.delegate("B-1", "agy", None).unwrap_err();
+    assert!(error.to_string().contains("write_tests"), "{error}");
+
+    // Written but not merged is still too early.
+    let tests = jobs.write_tests("B-1", "codex", None).unwrap();
+    jobs.wait(tests.id, WAIT).await.unwrap();
+    assert!(jobs.delegate("B-1", "agy", None).is_err());
+
+    jobs.apply(tests.id, pitcrew::jobs::Approver::Hub)
+        .await
+        .unwrap();
+    let build = jobs.delegate("B-1", "agy", None).unwrap();
+    let done = jobs.wait(build.id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_coder_cannot_change_the_frozen_tests() {
+    let config = "[runners.cheat]\nenabled = true\ncommand = [\"x\"]\n";
+    let cheat = coder("cheat", &[("tests/a.txt", "weakened\n")]);
+    let (_dir, jobs) = project(config, vec![qa(&["tests/a.txt"]), cheat]);
+    jobs.create_card(&buildable("B-2")).unwrap();
+    let tests = jobs.write_tests("B-2", "codex", None).unwrap();
+    jobs.wait(tests.id, WAIT).await.unwrap();
+    jobs.apply(tests.id, pitcrew::jobs::Approver::Hub)
+        .await
+        .unwrap();
+
+    let build = jobs.delegate("B-2", "cheat", None).unwrap();
+    let done = jobs.wait(build.id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Failed);
+    let summary = done.summary.unwrap();
+    assert!(
+        summary.contains("changed frozen tests: tests/a.txt"),
+        "{summary}"
+    );
+}
