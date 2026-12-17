@@ -36,3 +36,8 @@ todo = "warn"
 print_stdout = "warn"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
