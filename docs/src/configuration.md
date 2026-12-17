@@ -128,3 +128,14 @@ change, or the full-suite merge gate refuses one), pitcrew pauses the epic: `del
 cards and `pitcrew digest` lists it first. Look at what went wrong, then run
 `pitcrew unpause <epic>`, which also forgets the failures counted so far. Cards that belong to no
 epic have no breaker; the engineer ladder stops them instead.
+
+## Earning autonomy
+
+`pitcrew autonomy` shows, for each kind of card, its level, how many changes were merged and how
+many of them nobody found fault with. A kind is suggested for L2 after at least 20 merges, 95% of
+them clean, and none of the latest 20 flagged. pitcrew only suggests; changing the level is your
+edit to `pitcrew.toml`, followed by `pitcrew charter approve`.
+
+If a merged change turns out to be wrong, `pitcrew flag <job> "what was wrong"` counts it against
+its kind. If that kind is at L2, the command prints the line that lowers it to L1. pitcrew never
+edits `pitcrew.toml` itself, because that would cancel your approval of the charter.

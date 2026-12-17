@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- `pitcrew autonomy` shows which kinds of work have earned L2; `pitcrew flag` marks a merged change as wrong.
 - Circuit breaker: three failures in a day in one epic pause it until `pitcrew unpause <epic>`; the digest lists paused epics.
 - Trusted kinds of work (`L2`) merge by themselves when low risk and the charter is approved.
 - Charter: `[charter.autonomy]` per kind of card (L0, L1, L2) and `pitcrew charter approve`, which any edit to `pitcrew.toml` cancels.

@@ -149,6 +149,9 @@ pub struct Job {
     /// Why an earlier attempt at the card wasn't accepted, told to this one.
     #[serde(default)]
     pub feedback: Option<String>,
+    /// Set by a person who found, after the merge, that the change was wrong.
+    #[serde(default)]
+    pub flagged: Option<String>,
 }
 
 impl Job {
@@ -180,6 +183,7 @@ impl Job {
             reviews_job: None,
             reviews: Vec::new(),
             feedback: None,
+            flagged: None,
         }
     }
 

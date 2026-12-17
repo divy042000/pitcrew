@@ -46,6 +46,15 @@ enum Command {
     Pause,
     /// Let jobs start again.
     Resume,
+    /// Show which kinds of work have earned the right to merge by themselves.
+    Autonomy,
+    /// Mark a merged change as wrong, which counts against its kind of work.
+    Flag {
+        /// The job id.
+        job: String,
+        /// What was wrong.
+        reason: String,
+    },
     /// Let an epic that failed too often start work again.
     Unpause {
         /// The epic, or the card, that was paused.
@@ -140,6 +149,8 @@ async fn main() -> anyhow::Result<()> {
             writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
             dashboard.serve().await?;
         }
+        Command::Autonomy => commands::autonomy(&dir, &mut out)?,
+        Command::Flag { job, reason } => commands::flag(&dir, &job, &reason, &mut out)?,
         Command::Unpause { epic } => commands::unpause(&dir, &epic, &mut out)?,
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,

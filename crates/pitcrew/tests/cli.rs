@@ -206,3 +206,87 @@ fn a_paused_epic_shows_in_the_digest_until_unpaused() {
     assert!(!digest.contains("paused after"), "{digest}");
     assert!(text(&run(dir.path(), &["unpause", "orders"])).contains("wasn't paused"));
 }
+
+/// Twenty merged `tests` jobs in the project's database.
+fn seed_merged(dir: &Path) -> Vec<pitcrew_core::Job> {
+    let store = pitcrew_store::Store::open(&dir.join(".pitcrew/pitcrew.db")).unwrap();
+    (0..20)
+        .map(|i| {
+            let mut job = pitcrew_core::Job::new(format!("c{i}"), "codex", 1);
+            job.status = pitcrew_core::JobStatus::Merged;
+            store.insert(&job).unwrap();
+            store
+                .record_attempt(&pitcrew_core::LedgerEntry {
+                    job_id: job.id,
+                    card_id: job.card_id.clone(),
+                    cli: "codex".into(),
+                    model: None,
+                    difficulty: None,
+                    risk: None,
+                    attempt: 1,
+                    status: pitcrew_core::JobStatus::Merged,
+                    error: None,
+                    usage: pitcrew_core::Usage::default(),
+                    checked: true,
+                    ended_ms: i,
+                    pauses: 0,
+                    kind: Some(pitcrew_core::CardKind::Tests),
+                    role: None,
+                    purpose: pitcrew_core::Purpose::Build,
+                })
+                .unwrap();
+            job
+        })
+        .collect()
+}
+
+#[test]
+fn a_clean_record_suggests_l2_and_a_flag_takes_it_back() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let jobs = seed_merged(dir.path());
+
+    let table = text(&run(dir.path(), &["autonomy"]));
+    let line = table.lines().find(|l| l.starts_with("tests")).unwrap();
+    assert!(line.contains("L1") && line.contains("20"), "{table}");
+    assert!(line.contains("ready for L2"), "{table}");
+
+    // Once it is trusted, a flag says how to take the trust back.
+    let config = dir.path().join("pitcrew.toml");
+    let now = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{now}\n[charter.autonomy]\ntests = \"L2\"\n"),
+    )
+    .unwrap();
+    let flagged = run(
+        dir.path(),
+        &["flag", &jobs[19].id.to_string(), "broke the build"],
+    );
+    assert!(flagged.status.success(), "{}", text(&flagged));
+    assert!(
+        text(&flagged).contains("`tests = \"L1\"`"),
+        "{}",
+        text(&flagged)
+    );
+
+    let table = text(&run(dir.path(), &["autonomy"]));
+    let line = table.lines().find(|l| l.starts_with("tests")).unwrap();
+    assert!(
+        line.contains("L2") && !line.contains("ready for"),
+        "{table}"
+    );
+    assert!(line.contains("19"), "{table}");
+}
+
+#[test]
+fn only_a_merged_job_can_be_flagged() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    let job = pitcrew_core::Job::new("c1", "codex", 1);
+    store.insert(&job).unwrap();
+    let out = run(dir.path(), &["flag", &job.id.to_string(), "why"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("only a merged job"), "{}", text(&out));
+}

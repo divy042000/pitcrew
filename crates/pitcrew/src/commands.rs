@@ -1,5 +1,6 @@
 //! The commands people type.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
@@ -10,7 +11,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use pitcrew_core::config::BUILT_IN_CLIS;
 use pitcrew_core::ledger::summarize;
-use pitcrew_core::{CardKind, Config, LoadedConfig};
+use pitcrew_core::trust::trust;
+use pitcrew_core::{Autonomy, CardKind, Config, JobStatus, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::probe::probe_cli;
 use pitcrew_runners::{ExternalRunner, Runner, SignedIn};
@@ -432,6 +434,81 @@ pub fn digest(dir: &Path, hours: u64, out: &mut impl Write) -> Result<()> {
         )?;
     }
     write!(out, "{}", inbox::digest(&all_jobs(dir)?, since, now))?;
+    Ok(())
+}
+
+/// Shows, for each kind of card, its autonomy level and how its merges have gone.
+pub fn autonomy(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    let db = repo.root().join(".pitcrew/pitcrew.db");
+    let (entries, flagged) = if db.exists() {
+        let store = Store::open(&db)?;
+        let flagged = store
+            .list(&JobFilter::default())?
+            .into_iter()
+            .filter(|j| j.flagged.is_some())
+            .map(|j| j.id)
+            .collect();
+        (store.ledger()?, flagged)
+    } else {
+        (Vec::new(), BTreeSet::new())
+    };
+    let rows = trust(&entries, &flagged);
+    writeln!(
+        out,
+        "{:<9}  {:<5}  {:<6}  {:<6}  NOTE",
+        "KIND", "LEVEL", "MERGED", "CLEAN"
+    )?;
+    for kind in CardKind::ALL {
+        let level = loaded.config.charter.autonomy_of(kind);
+        let row = rows.iter().find(|r| r.kind == kind);
+        let (merged, clean) = row.map_or((0, 0), |r| (r.merged, r.clean));
+        let note = match row {
+            Some(r) if r.ready && level != Autonomy::L2 => {
+                format!(
+                    "ready for L2: set `{} = \"L2\"` in [charter.autonomy]",
+                    kind.as_str()
+                )
+            }
+            _ => String::new(),
+        };
+        writeln!(
+            out,
+            "{:<9}  {:<5}  {merged:<6}  {clean:<6}  {note}",
+            kind.as_str(),
+            format!("{level:?}")
+        )?;
+    }
+    Ok(())
+}
+
+/// Marks a merged change as wrong, which counts against its kind's record.
+pub fn flag(dir: &Path, job: &str, reason: &str, out: &mut impl Write) -> Result<()> {
+    let id = Ulid::from_string(job).with_context(|| format!("`{job}` is not a job id"))?;
+    let (repo, loaded) = open(dir)?;
+    let store = Store::open(&repo.root().join(".pitcrew/pitcrew.db"))?;
+    let found = store.get(id)?;
+    if found.status != JobStatus::Merged {
+        bail!(
+            "only a merged job can be flagged; this one is {}",
+            found.status.as_str()
+        );
+    }
+    store.update(id, |j| j.flagged = Some(reason.to_string()))?;
+    writeln!(out, "flagged: {reason}")?;
+    let kind = store
+        .ledger()?
+        .into_iter()
+        .find(|e| e.job_id == id)
+        .and_then(|e| e.kind);
+    if let Some(kind) = kind.filter(|k| loaded.config.charter.autonomy_of(*k) == Autonomy::L2) {
+        writeln!(
+            out,
+            "`{0}` is at L2. Lower it to L1 under [charter.autonomy] in {CONFIG_FILE} \
+             (`{0} = \"L1\"`), then run `pitcrew charter approve`.",
+            kind.as_str()
+        )?;
+    }
     Ok(())
 }
 

@@ -11,6 +11,7 @@ pub mod ledger;
 pub mod org;
 pub mod review;
 pub mod risk;
+pub mod trust;
 pub mod verify;
 
 pub use card::{Acceptance, CardError, CardKind, Contract, Difficulty, Risk, Target, TaskCard};
