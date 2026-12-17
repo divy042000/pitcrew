@@ -56,6 +56,10 @@ only takes fully specified cards: `files_in_scope`, acceptance commands, and `co
 `frozen_tests`. A vaguer card is refused with a list of what is missing, so the smallest models
 aren't asked to make design decisions.
 
+If more than 30% of the last 20 cards of one kind that started at the lowest level had to move up,
+new cards of that kind start one level higher (a `skip_level` line is written to the log). The
+ledger, which `pitcrew stats` reads, is what counts.
+
 ```toml
 [org.cto]
 kind = "principal"        # principal, manager, lead, engineer, qa or reviewer

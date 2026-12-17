@@ -156,3 +156,44 @@ async fn the_lowest_level_only_takes_fully_specified_cards() {
     jobs.create_card(&mechanical("S-2", CHECK)).unwrap();
     assert!(jobs.delegate_role("S-2", "sde1").is_ok());
 }
+
+fn past(card: &str, role: &str, attempt: u32, at: u64) -> pitcrew_core::LedgerEntry {
+    pitcrew_core::LedgerEntry {
+        job_id: ulid::Ulid::generate(),
+        card_id: card.into(),
+        cli: "agy".into(),
+        model: None,
+        difficulty: Some(pitcrew_core::Difficulty::Routine),
+        risk: Some(pitcrew_core::Risk::Low),
+        attempt,
+        status: JobStatus::Merged,
+        error: None,
+        usage: pitcrew_core::Usage::default(),
+        checked: true,
+        ended_ms: at,
+        pauses: 0,
+        kind: Some(pitcrew_core::CardKind::Feature),
+        role: Some(role.into()),
+        purpose: pitcrew_core::Purpose::Build,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_level_that_keeps_escalating_is_skipped() {
+    let (dir, jobs) = project(ORG, vec![writer("agy"), writer("codex")]);
+    // History: twenty cards started at sde1, seven of them moved up to sde2.
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    for i in 0..20 {
+        store
+            .record_attempt(&past(&format!("old{i}"), "sde1", 1, i))
+            .unwrap();
+        if i < 7 {
+            store
+                .record_attempt(&past(&format!("old{i}"), "sde2", 2, i))
+                .unwrap();
+        }
+    }
+    jobs.create_card(&mechanical("K-1", CHECK)).unwrap();
+    let job = jobs.delegate_role("K-1", "sde1").unwrap();
+    assert_eq!(job.role.as_deref(), Some("sde2"));
+}

@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- A lowest level that escalates more than 30% of the last 20 cards of a kind is skipped for that kind.
 - The lowest engineer level only takes fully specified cards.
 - Org chart at work: `delegate` takes a `role` and picks staff by preference and availability, climbing `escalate_to` after two failed attempts at a level.
 - Tests first: a card can list `frozen_tests`, and the `write_tests` tool has a worker write only those files before the code. Building the card waits until those tests are merged, and the coder can't change them.

@@ -105,6 +105,43 @@ pub struct Row {
     pub tokens_per_accepted: Option<u64>,
 }
 
+/// Of the last `window` cards of `kind` that started at `role`, the share that
+/// needed another role later. A card started at the role that ran its first build
+/// attempt. `None` until `window` such cards exist.
+#[must_use]
+pub fn escalation_rate(
+    entries: &[LedgerEntry],
+    role: &str,
+    kind: CardKind,
+    window: usize,
+) -> Option<f64> {
+    let mut by_card: BTreeMap<&str, Vec<&LedgerEntry>> = BTreeMap::new();
+    for entry in entries
+        .iter()
+        .filter(|e| e.purpose == Purpose::Build && e.kind == Some(kind))
+    {
+        by_card.entry(&entry.card_id).or_default().push(entry);
+    }
+    let mut started: Vec<(u64, bool)> = by_card
+        .values()
+        .filter_map(|attempts| {
+            let first = attempts.iter().min_by_key(|e| e.attempt)?;
+            (first.role.as_deref() == Some(role)).then(|| {
+                let moved = attempts.iter().any(|e| e.role.as_deref() != Some(role));
+                (first.ended_ms, moved)
+            })
+        })
+        .collect();
+    if window == 0 || started.len() < window {
+        return None;
+    }
+    started.sort_unstable();
+    let recent = started.split_off(started.len() - window);
+    let moved = recent.iter().filter(|(_, moved)| *moved).count();
+    #[allow(clippy::cast_precision_loss)]
+    Some(moved as f64 / window as f64)
+}
+
 /// Worker, model and difficulty.
 type Group = (String, Option<String>, Option<String>);
 
@@ -198,6 +235,64 @@ mod tests {
             role: None,
             purpose: Purpose::default(),
         }
+    }
+
+    fn at(card: &str, role: &str, attempt: u32, ended_ms: u64) -> LedgerEntry {
+        LedgerEntry {
+            role: Some(role.into()),
+            kind: Some(CardKind::Feature),
+            attempt,
+            ended_ms,
+            ..entry(card, "agy", JobStatus::Merged, None)
+        }
+    }
+
+    #[test]
+    fn escalation_rate_needs_a_full_window_and_counts_moves_up() {
+        let mut entries: Vec<LedgerEntry> = (0..19)
+            .map(|i| at(&format!("c{i}"), "sde1", 1, i))
+            .collect();
+        assert_eq!(
+            escalation_rate(&entries, "sde1", CardKind::Feature, 20),
+            None
+        );
+
+        entries.push(at("c19", "sde1", 1, 19));
+        assert_eq!(
+            escalation_rate(&entries, "sde1", CardKind::Feature, 20),
+            Some(0.0)
+        );
+        // Seven of the twenty needed the next level.
+        for i in 0..7 {
+            entries.push(at(&format!("c{i}"), "sde2", 2, 100 + i));
+        }
+        assert_eq!(
+            escalation_rate(&entries, "sde1", CardKind::Feature, 20),
+            Some(0.35)
+        );
+        // Another kind of card, or another starting role, is counted apart.
+        assert_eq!(escalation_rate(&entries, "sde1", CardKind::Docs, 20), None);
+        assert_eq!(
+            escalation_rate(&entries, "sde2", CardKind::Feature, 20),
+            None
+        );
+    }
+
+    #[test]
+    fn escalation_rate_looks_only_at_the_latest_cards() {
+        // The first ten cards all escalated; the latest twenty never did.
+        let mut entries = Vec::new();
+        for i in 0..10 {
+            entries.push(at(&format!("old{i}"), "sde1", 1, i));
+            entries.push(at(&format!("old{i}"), "sde2", 2, i));
+        }
+        for i in 0..20 {
+            entries.push(at(&format!("new{i}"), "sde1", 1, 1_000 + i));
+        }
+        assert_eq!(
+            escalation_rate(&entries, "sde1", CardKind::Feature, 20),
+            Some(0.0)
+        );
     }
 
     #[test]

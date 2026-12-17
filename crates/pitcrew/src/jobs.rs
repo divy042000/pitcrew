@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pitcrew_core::ledger::escalation_rate;
 use pitcrew_core::org::{RoleKind, assign, entry_levels};
 use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
@@ -26,6 +27,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use ulid::Ulid;
 
 use crate::map::ExplorationMap;
+
+/// Cards looked at when judging how often a level escalates.
+const ESCALATION_WINDOW: usize = 20;
+/// Above this share of cards escalating, a level is skipped for that kind of card.
+const ESCALATION_LIMIT: f64 = 0.3;
 
 /// While this file exists, no job starts.
 pub const PAUSE_FILE: &str = ".pitcrew/paused";
@@ -494,9 +500,23 @@ impl JobManager {
                 ))
             })?;
         }
+        let card = self.card(card_id)?;
+        let entries = entry_levels(roles);
+        // A level that keeps passing this kind of card up is skipped.
+        if entries.contains(&level)
+            && let Some(up) = roles[level].escalate_to.as_deref()
+            && let Some(rate) =
+                escalation_rate(&self.store.ledger()?, level, card.kind, ESCALATION_WINDOW)
+            && rate > ESCALATION_LIMIT
+        {
+            let data = json!({"role": level, "kind": card.kind, "rate": rate, "to": up});
+            // The log is a record; losing a line must not stop the card.
+            let _ = self.log.append(&Record::new("skip_level", data));
+            level = up;
+        }
         let found = &roles[level];
-        if entry_levels(roles).contains(&level) {
-            Self::spelled_out(&self.card(card_id)?, level)?;
+        if entries.contains(&level) {
+            Self::spelled_out(&card, level)?;
         }
         let ready = |cli: &str| {
             cli != self.config.hub
