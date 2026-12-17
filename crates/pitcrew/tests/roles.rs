@@ -197,3 +197,80 @@ async fn a_level_that_keeps_escalating_is_skipped() {
     let job = jobs.delegate_role("K-1", "sde1").unwrap();
     assert_eq!(job.role.as_deref(), Some("sde2"));
 }
+
+fn record(cli: &str, model: &str, passed: bool, n: usize) -> pitcrew_core::LedgerEntry {
+    pitcrew_core::LedgerEntry {
+        job_id: ulid::Ulid::generate(),
+        card_id: format!("old-{cli}-{n}"),
+        cli: cli.into(),
+        model: Some(model.into()),
+        difficulty: Some(pitcrew_core::Difficulty::Routine),
+        risk: Some(pitcrew_core::Risk::Low),
+        attempt: 1,
+        status: if passed {
+            JobStatus::Merged
+        } else {
+            JobStatus::Failed
+        },
+        error: None,
+        usage: pitcrew_core::Usage::default(),
+        checked: true,
+        ended_ms: 1,
+        pauses: 0,
+        kind: None,
+        role: Some("lead".into()),
+        purpose: pitcrew_core::Purpose::Build,
+    }
+}
+
+const TEAM: &str = r#"
+[org.svp]
+kind = "principal"
+staff = ["claude:opus"]
+
+[org.lead]
+kind = "lead"
+staff = ["agy:flash", "codex:small"]
+
+[org.sde]
+kind = "engineer"
+staff = ["codex:big"]
+reports_to = "lead"
+"#;
+
+async fn cli_of_twelve(config: &str) -> Vec<String> {
+    let (dir, jobs) = project(config, vec![writer("agy"), writer("codex")]);
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    for n in 0..30 {
+        // agy always failed here; codex always passed.
+        store
+            .record_attempt(&record("agy", "flash", false, n))
+            .unwrap();
+        store
+            .record_attempt(&record("codex", "small", true, n))
+            .unwrap();
+    }
+    let mut chosen = Vec::new();
+    for n in 0..12 {
+        let id = format!("L-{n}");
+        jobs.create_card(&card(&id, CHECK)).unwrap();
+        let job = jobs.delegate_role(&id, "lead").unwrap();
+        chosen.push(job.cli.clone());
+        jobs.wait(job.id, WAIT).await.unwrap();
+    }
+    chosen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn learned_routing_is_off_unless_asked_for() {
+    let chosen = cli_of_twelve(TEAM).await;
+    assert!(chosen.iter().all(|c| c == "agy"), "{chosen:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn learned_routing_prefers_the_staff_member_that_has_done_better() {
+    let config = format!("[routing]\nlearned = true\n{TEAM}");
+    let chosen = cli_of_twelve(&config).await;
+    let codex = chosen.iter().filter(|c| *c == "codex").count();
+    assert!(codex >= 10, "{chosen:?}");
+}

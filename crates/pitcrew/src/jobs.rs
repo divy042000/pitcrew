@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
 use pitcrew_core::backlog::{Facts, backlog_may_start};
-use pitcrew_core::ledger::{escalation_rate, expected_tokens};
-use pitcrew_core::org::{RoleKind, assign, entry_levels};
+use pitcrew_core::ledger::{escalation_rate, expected_tokens, staff_record};
+use pitcrew_core::org::{RoleKind, available_staff, entry_levels};
 use pitcrew_core::quota::{Window, weigh};
 use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
@@ -21,6 +21,7 @@ use pitcrew_core::{
     Review, Risk, TaskCard, Usage,
 };
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
+use pitcrew_router::{Arm, pick};
 use pitcrew_runners::probe::find_program;
 use pitcrew_runners::process::{self, End, Spec};
 use pitcrew_runners::{Outcome, RunRequest, Runner};
@@ -600,9 +601,8 @@ impl JobManager {
                 && self.limited_until(cli).is_none()
                 && room(cli)
         };
-        let (cli, model) = assign(found, ready).ok_or_else(|| {
-            JobError::Runner(format!("no staff of `{level}` can take work right now"))
-        })?;
+        let options = available_staff(found, ready);
+        let (cli, model) = self.choose(level, card_id, &options)?;
         self.delegate_with(
             card_id,
             cli,
@@ -1334,6 +1334,48 @@ impl JobManager {
             window.limit_hit(now, outcome.resets_at_ms);
         }
         let _ = self.store.put_window(&window);
+    }
+
+    /// The staff entry to use among those that can take work: the first, or with
+    /// `[routing] learned` the one picked by how each has done at this role.
+    fn choose<'a>(
+        &self,
+        level: &str,
+        card_id: &str,
+        options: &[(&'a str, &'a str)],
+    ) -> Result<(&'a str, &'a str), JobError> {
+        let none = || JobError::Runner(format!("no staff of `{level}` can take work right now"));
+        let first = *options.first().ok_or_else(none)?;
+        if !self.config.routing.learned || options.len() < 2 {
+            return Ok(first);
+        }
+        let ledger = self.store.ledger()?;
+        let arms: Vec<Arm> = options
+            .iter()
+            .map(|(cli, model)| {
+                let r = staff_record(&ledger, level, cli, model);
+                Arm {
+                    staff: format!("{cli}:{model}"),
+                    passes: r.passes,
+                    fails: r.fails,
+                    median_tokens: r
+                        .median_tokens
+                        .map_or(1.0, |t| f64::from(u32::try_from(t).unwrap_or(u32::MAX))),
+                }
+            })
+            .collect();
+        // Different cards and different moments draw differently.
+        let seed = card_id.bytes().fold(now_ms(), |acc, b| {
+            acc.wrapping_mul(31).wrapping_add(u64::from(b))
+        });
+        let picked = pick(&arms, seed)
+            .and_then(|i| options.get(i).copied())
+            .unwrap_or(first);
+        let among: Vec<&str> = arms.iter().map(|a| a.staff.as_str()).collect();
+        let data = json!({"role": level, "card": card_id, "picked": format!("{}:{}", picked.0, picked.1), "among": among});
+        // The log is a record; losing a line must not stop the card.
+        let _ = self.log.append(&Record::new("learned_pick", data));
+        Ok(picked)
     }
 
     /// Whether the card gets a worktree with only the folders it needs.

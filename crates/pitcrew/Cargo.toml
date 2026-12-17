@@ -12,6 +12,7 @@ homepage.workspace = true
 pitcrew-brain = { workspace = true }
 pitcrew-core = { workspace = true }
 pitcrew-git = { workspace = true }
+pitcrew-router = { workspace = true }
 pitcrew-runners = { workspace = true }
 pitcrew-store = { workspace = true }
 anyhow = "1.0.105"

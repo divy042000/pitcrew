@@ -224,3 +224,18 @@ When cards are submitted with `plan_submit`, the scheduler takes one card from e
 never runs more than `per_epic` cards of one epic at once, so a large epic can't keep every worker
 from another. A card with no epic counts as an epic of its own. The workers' own `max_parallel`
 limits still apply.
+
+## Learned routing (off by default)
+
+```toml
+[routing]
+learned = true
+```
+
+By default a card goes to the first available entry in its role's `staff` list. With
+`learned = true`, when two or more entries are available pitcrew chooses among them from the ledger:
+for each CLI and model at that role it counts the attempts whose checks passed and failed, draws a
+plausible pass rate from that record (Thompson sampling, so entries with little history still get
+tried), and divides by the tokens the entry usually spends. The choice is written to the log as
+`learned_pick`. Turn it on only after the ledger has some history; it has not been measured against
+the plain order yet.

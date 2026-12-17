@@ -112,6 +112,11 @@ pub struct Routing {
     /// Which workers to try, in order, for each difficulty.
     #[serde(default)]
     pub difficulty: BTreeMap<String, RouteList>,
+    /// Choose among a role's available staff by how each has done on earlier
+    /// cards, instead of taking the first listed. Off until it has been measured
+    /// to help.
+    #[serde(default)]
+    pub learned: bool,
 }
 
 /// A single route (`"hub"`) or an ordered list of choices.
@@ -144,6 +149,7 @@ impl Default for Routing {
         Self {
             reviewer: default_reviewer(),
             difficulty: BTreeMap::new(),
+            learned: false,
         }
     }
 }
@@ -383,6 +389,7 @@ pub struct Config {
     /// How the scheduler shares workers.
     #[serde(default)]
     pub scheduler: Scheduler,
+
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,

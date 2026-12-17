@@ -217,6 +217,35 @@ pub fn expected_tokens(entries: &[LedgerEntry], role: &str, difficulty: Difficul
     Some(lower + (upper - lower) / 2)
 }
 
+/// How one staff entry (a CLI and model) has done at a role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaffRecord {
+    /// Attempts whose change passed the checks.
+    pub passes: u64,
+    /// Attempts whose change didn't.
+    pub fails: u64,
+    /// Tokens an attempt usually used, if any attempt reported them.
+    pub median_tokens: Option<u64>,
+}
+
+/// The record of `cli` with `model` at `role`. Cancelled attempts aren't counted:
+/// they aren't the worker's doing.
+#[must_use]
+pub fn staff_record(entries: &[LedgerEntry], role: &str, cli: &str, model: &str) -> StaffRecord {
+    let mine: Vec<&LedgerEntry> = entries
+        .iter()
+        .filter(|e| e.purpose == Purpose::Build && e.status != JobStatus::Cancelled)
+        .filter(|e| e.role.as_deref() == Some(role) && e.cli == cli)
+        .filter(|e| e.model.as_deref() == Some(model))
+        .collect();
+    let passes = mine.iter().filter(|e| e.passed()).count() as u64;
+    StaffRecord {
+        passes,
+        fails: mine.len() as u64 - passes,
+        median_tokens: median(mine.iter().map(|e| e.tokens()).collect()),
+    }
+}
+
 fn median(values: Vec<Option<u64>>) -> Option<u64> {
     let mut known: Vec<u64> = values.into_iter().collect::<Option<_>>()?;
     known.sort_unstable();

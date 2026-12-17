@@ -55,13 +55,20 @@ pub fn split_staff(entry: &str) -> Option<(&str, &str)> {
     (!cli.is_empty() && !model.is_empty()).then_some((cli, model))
 }
 
-/// The first staff entry whose CLI can take work now.
+/// The staff entries whose CLI can take work now, most preferred first.
 #[must_use]
-pub fn assign(role: &Role, available: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+pub fn available_staff(role: &Role, available: impl Fn(&str) -> bool) -> Vec<(&str, &str)> {
     role.staff
         .iter()
         .filter_map(|entry| split_staff(entry))
-        .find(|(cli, _)| available(cli))
+        .filter(|(cli, _)| available(cli))
+        .collect()
+}
+
+/// The first staff entry whose CLI can take work now.
+#[must_use]
+pub fn assign(role: &Role, available: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+    available_staff(role, available).into_iter().next()
 }
 
 /// The bottom rung of each engineer ladder: engineers that escalate upwards and
