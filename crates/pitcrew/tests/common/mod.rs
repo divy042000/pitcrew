@@ -14,6 +14,19 @@ use pitcrew_git::Repo;
 use pitcrew_runners::{FakeRunner, Runner};
 
 pub fn project(config: &str, runners: Vec<FakeRunner>) -> (tempfile::TempDir, Arc<JobManager>) {
+    project_with(config, |_| {
+        runners
+            .into_iter()
+            .map(|r| Arc::new(r) as Arc<dyn Runner>)
+            .collect()
+    })
+}
+
+/// Like `project`, but the workers are made from the loaded configuration.
+pub fn project_with(
+    config: &str,
+    runners: impl FnOnce(&Config) -> Vec<Arc<dyn Runner>>,
+) -> (tempfile::TempDir, Arc<JobManager>) {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         &["init", "-q", "-b", "main"][..],
@@ -39,10 +52,7 @@ pub fn project(config: &str, runners: Vec<FakeRunner>) -> (tempfile::TempDir, Ar
         format!("{config}\n[verify]\nallow = [\"git cat-file\"]")
     };
     let config = Config::from_toml(&config).unwrap().config;
-    let runners = runners
-        .into_iter()
-        .map(|r| Arc::new(r) as Arc<dyn Runner>)
-        .collect();
+    let runners = runners(&config);
     let manager = JobManager::open(Repo::discover(dir.path()).unwrap(), config, runners).unwrap();
     (dir, manager)
 }

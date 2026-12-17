@@ -74,6 +74,13 @@ enum Command {
     },
     /// Serve the hub tools over MCP (your hub runs this).
     Mcp,
+    /// A stand-in worker used by tests.
+    #[command(hide = true)]
+    FakeWorker {
+        /// Create this file in the folder the request names.
+        #[arg(long)]
+        write: Option<String>,
+    },
     /// Print the JSON Schema of a pitcrew file format.
     Schema {
         /// Which format.
@@ -128,6 +135,9 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
         Command::Mcp => commands::mcp(&dir).await?,
+        Command::FakeWorker { write } => {
+            commands::fake_worker(write.as_deref(), std::io::stdin().lock(), &mut out)?;
+        }
         Command::Schema { what } => {
             let schema = match what {
                 Format::Card => schemars::schema_for!(TaskCard),

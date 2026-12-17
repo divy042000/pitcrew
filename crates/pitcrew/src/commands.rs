@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -11,8 +12,8 @@ use pitcrew_core::config::BUILT_IN_CLIS;
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::{Config, LoadedConfig};
 use pitcrew_git::Repo;
-use pitcrew_runners::SignedIn;
 use pitcrew_runners::probe::probe_cli;
+use pitcrew_runners::{ExternalRunner, Runner, SignedIn};
 use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
@@ -164,6 +165,53 @@ pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
 /// Workers this build can actually run. Real runners arrive with later releases.
 const RUNNERS_AVAILABLE: [&str; 0] = [];
 
+/// External workers named in the configuration: runners that have a `command`
+/// and are turned on. Built-in CLIs join them once their runners exist.
+#[must_use]
+pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
+    config
+        .runners
+        .iter()
+        .filter(|(name, settings)| {
+            !BUILT_IN_CLIS.contains(&name.as_str()) && settings.enabled == Some(true)
+        })
+        .filter_map(|(name, settings)| {
+            let argv = settings.command.clone().filter(|argv| !argv.is_empty())?;
+            Some(Arc::new(ExternalRunner::new(name.clone(), argv)) as Arc<dyn Runner>)
+        })
+        .collect()
+}
+
+/// A stand-in worker for tests: speaks the line protocol and, with `write`,
+/// creates that one file in the folder it is given.
+pub fn fake_worker(
+    write: Option<&str>,
+    mut input: impl std::io::BufRead,
+    out: &mut impl Write,
+) -> Result<()> {
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let request: serde_json::Value =
+        serde_json::from_str(&line).context("the request line isn't JSON")?;
+    if let Some(name) = write {
+        let path = Path::new(name);
+        if !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            bail!("`{name}` must be a path inside the folder");
+        }
+        let cwd = request["cwd"].as_str().context("the request has no cwd")?;
+        fs::write(Path::new(cwd).join(path), "hello\n")?;
+    }
+    for event in [
+        r#"{"type":"started","data":{"session_id":"ext-1","model":null}}"#,
+        r#"{"type":"usage","data":{"input_tokens":10}}"#,
+        r#"{"type":"completed","data":{"text":"done"}}"#,
+    ] {
+        out.write_all(event.as_bytes())?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
 /// Checks git, the configuration and each CLI, with a fix for every problem.
 pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
     let mut problems = 0_u32;
@@ -226,6 +274,28 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
                 out,
                 "warn  {cli}: this version of pitcrew can't run it as a worker yet"
             )?;
+        }
+    }
+    for (name, settings) in &config.runners {
+        let Some(argv) = settings.command.as_ref().filter(|a| !a.is_empty()) else {
+            continue;
+        };
+        if BUILT_IN_CLIS.contains(&name.as_str()) {
+            continue;
+        }
+        if settings.enabled != Some(true) {
+            writeln!(out, "off   {name}: external runner, turned off")?;
+            continue;
+        }
+        let runner = ExternalRunner::new(name.clone(), argv.clone());
+        if runner.probe().await.installed {
+            writeln!(out, "ok    {name}: external runner, found")?;
+        } else {
+            writeln!(
+                out,
+                "FAIL  {name}: external runner not found; check runners.{name}.command"
+            )?;
+            problems += 1;
         }
     }
     if problems > 0 {
@@ -437,7 +507,8 @@ pub async fn mcp(dir: &Path) -> Result<()> {
         // Standard output carries the protocol, so messages go to stderr.
         writeln!(std::io::stderr(), "warning: {warning}")?;
     }
-    let jobs = JobManager::open(repo, loaded.config, Vec::new())?;
+    let workers = runners(&loaded.config);
+    let jobs = JobManager::open(repo, loaded.config, workers)?;
     let resumed = jobs.resume_paused()?;
     if resumed > 0 {
         writeln!(std::io::stderr(), "resuming {resumed} paused job(s)")?;

@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- External runners: any CLI wrapped in a script that speaks pitcrew's line protocol can be a worker (`runners.<name>.command`).
 - Runners know their vendor (`runners.<name>.vendor` for ones that are not built in).
 - A ledger of every attempt, and `pitcrew stats`: pass rate and tokens per accepted task.
 - `[verify] allow`: only listed commands are run to check a change, without a shell.
