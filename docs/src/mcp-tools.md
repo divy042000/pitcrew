@@ -8,7 +8,7 @@ says why.
 | Tool | Input | Returns |
 |---|---|---|
 | `card_create` | a task card (see `pitcrew schema card`) | the card id |
-| `delegate` | `card_id`, `cli`, optional `model` and `retry_of` | a `job_id`, at once; with `retry_of` (a rejected or failed job), the worker is told why that attempt was not accepted |
+| `delegate` | `card_id`, `cli`, optional `model`, `role` and `retry_of`. Give `cli` or `role`, not both | a `job_id`, at once; with `retry_of` (a rejected or failed job), the worker is told why that attempt was not accepted |
 | `job_wait` | `job_id`, optional `timeout_s` (at most 50) | the job's status |
 | `inbox_list` | none | jobs waiting for approval |
 | `job_result` | `job_id` | summary, diff size, acceptance results, usage |

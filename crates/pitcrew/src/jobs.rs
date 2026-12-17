@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pitcrew_core::org::{RoleKind, assign};
 use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
@@ -453,7 +454,64 @@ impl JobManager {
         cli: &str,
         model: Option<String>,
     ) -> Result<Job, JobError> {
-        self.delegate_with(card_id, cli, model, None, Purpose::Build)
+        self.delegate_with(card_id, cli, model, None, Purpose::Build, None)
+    }
+
+    /// Gives a card to a role in the org chart instead of to a named worker. The
+    /// job goes to the role's first staff member whose worker is registered,
+    /// turned on and not at a usage limit. After two attempts at a level that
+    /// failed or were rejected, the card goes up that level's `escalate_to`.
+    pub fn delegate_role(self: &Arc<Self>, card_id: &str, role: &str) -> Result<Job, JobError> {
+        const TRIES_PER_LEVEL: usize = 2;
+        let roles = &self.config.org;
+        if !roles.contains_key(role) {
+            return Err(JobError::Runner(format!("no role `{role}` in [org]")));
+        }
+        let earlier = self.store.list(&JobFilter {
+            card_id: Some(card_id.to_string()),
+            status: None,
+        })?;
+        let mut level = role;
+        loop {
+            let found = &roles[level];
+            if found.kind == RoleKind::Principal {
+                return Err(JobError::Runner(format!(
+                    "`{level}` is a principal; principals work with you and don't take cards"
+                )));
+            }
+            let tried = earlier
+                .iter()
+                .filter(|j| j.purpose == Purpose::Build)
+                .filter(|j| matches!(j.status, JobStatus::Failed | JobStatus::Rejected))
+                .filter(|j| j.role.as_deref() == Some(level))
+                .count();
+            if tried < TRIES_PER_LEVEL {
+                break;
+            }
+            level = found.escalate_to.as_deref().ok_or_else(|| {
+                JobError::State(format!(
+                    "card `{card_id}` failed at every level from `{role}`; it needs re-planning"
+                ))
+            })?;
+        }
+        let found = &roles[level];
+        let ready = |cli: &str| {
+            cli != self.config.hub
+                && self.config.runner(cli).enabled == Some(true)
+                && self.runners.contains_key(cli)
+                && self.limited_until(cli).is_none()
+        };
+        let (cli, model) = assign(found, ready).ok_or_else(|| {
+            JobError::Runner(format!("no staff of `{level}` can take work right now"))
+        })?;
+        self.delegate_with(
+            card_id,
+            cli,
+            Some(model.to_string()),
+            None,
+            Purpose::Build,
+            Some(level.to_string()),
+        )
     }
 
     /// Asks `cli` to write the card's tests at `frozen_tests`, before any code
@@ -469,7 +527,7 @@ impl JobManager {
                 "card `{card_id}` has no `frozen_tests`; add the paths its tests go in first"
             )));
         }
-        self.delegate_with(card_id, cli, model, None, Purpose::Tests)
+        self.delegate_with(card_id, cli, model, None, Purpose::Tests, None)
     }
 
     /// Tries a card again after an attempt that was rejected or failed, and tells
@@ -490,7 +548,14 @@ impl JobManager {
             )));
         }
         let feedback = self.feedback_for(&job);
-        self.delegate_with(&job.card_id, cli, model, Some(feedback), Purpose::Build)
+        self.delegate_with(
+            &job.card_id,
+            cli,
+            model,
+            Some(feedback),
+            Purpose::Build,
+            None,
+        )
     }
 
     /// What went wrong with a job, in words a worker can act on.
@@ -525,6 +590,7 @@ impl JobManager {
         model: Option<String>,
         feedback: Option<String>,
         purpose: Purpose,
+        role: Option<String>,
     ) -> Result<Job, JobError> {
         let card = self.card(card_id)?;
         // Checked again because the card file may have been edited by hand.
@@ -581,6 +647,7 @@ impl JobManager {
         job.model = model;
         job.feedback = feedback;
         job.purpose = purpose;
+        job.role = role;
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
 

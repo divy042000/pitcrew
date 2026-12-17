@@ -34,9 +34,14 @@ pub struct JobArgs {
 pub struct DelegateArgs {
     /// Id of a saved card.
     pub card_id: String,
-    /// Worker to use, such as `codex`.
-    pub cli: String,
-    /// Model; the worker's default when absent.
+    /// Worker to use, such as `codex`. Give this or `role`.
+    #[serde(default)]
+    pub cli: Option<String>,
+    /// A role from `[org]` in pitcrew.toml, such as `sde1`: pitcrew picks the worker
+    /// and model from its staff and moves up the ladder after repeated failures.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Model; the worker's default when absent. Ignored with `role`.
     #[serde(default)]
     pub model: Option<String>,
     /// A rejected or failed job on this card to retry; the worker is told why it
@@ -153,12 +158,12 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Give a saved card to a worker CLI. Returns at once with a job_id. To retry after a rejected or failed attempt, pass that job as retry_of; the worker is told why it was not accepted."
+        description = "Give a saved card to a worker CLI, or to a role from [org] (pitcrew picks the worker and moves up the engineer ladder after repeated failures). Returns at once with a job_id. To retry after a rejected or failed attempt, pass that job as retry_of; the worker is told why it was not accepted."
     )]
     async fn delegate(&self, Parameters(a): Parameters<DelegateArgs>) -> Reply {
-        let started = match &a.retry_of {
-            None => self.jobs.delegate(&a.card_id, &a.cli, a.model),
-            Some(earlier) => job_id(earlier).and_then(|id| {
+        let started = match (&a.cli, &a.role, &a.retry_of) {
+            (Some(cli), None, None) => self.jobs.delegate(&a.card_id, cli, a.model),
+            (Some(cli), None, Some(earlier)) => job_id(earlier).and_then(|id| {
                 let same_card = self.jobs.result(id)?.card_id == a.card_id;
                 if !same_card {
                     return Err(JobError::State(format!(
@@ -166,8 +171,13 @@ impl HubServer {
                         a.card_id
                     )));
                 }
-                self.jobs.redelegate(id, &a.cli, a.model)
+                self.jobs.redelegate(id, cli, a.model)
             }),
+            (None, Some(role), None) => self.jobs.delegate_role(&a.card_id, role),
+            (None, Some(_), Some(_)) => Err(JobError::State(
+                "retry_of needs a named cli, not a role".into(),
+            )),
+            _ => Err(JobError::State("give either cli or role".into())),
         };
         reply(
             started.map(

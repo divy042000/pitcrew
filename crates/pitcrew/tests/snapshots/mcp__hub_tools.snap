@@ -273,12 +273,16 @@ expression: shapes
           "type": "string"
         },
         "cli": {
-          "description": "Worker to use, such as `codex`.",
-          "type": "string"
+          "default": null,
+          "description": "Worker to use, such as `codex`. Give this or `role`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "model": {
           "default": null,
-          "description": "Model; the worker's default when absent.",
+          "description": "Model; the worker's default when absent. Ignored with `role`.",
           "type": [
             "string",
             "null"
@@ -291,11 +295,18 @@ expression: shapes
             "string",
             "null"
           ]
+        },
+        "role": {
+          "default": null,
+          "description": "A role from `[org]` in pitcrew.toml, such as `sde1`: pitcrew picks the worker\nand model from its staff and moves up the ladder after repeated failures.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "card_id",
-        "cli"
+        "card_id"
       ],
       "type": "object"
     },

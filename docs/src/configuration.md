@@ -46,8 +46,10 @@ The list limits what a card can ask for. It is not a sandbox: see
 ## Organisation
 
 You can name your own roles and give each a list of `cli:model` choices, most preferred first.
-`config check` validates the chart. **pitcrew does not route work by it yet**: you still choose the
-worker when you delegate.
+`config check` validates the chart. Give `delegate` a `role` instead of a `cli` and pitcrew picks
+the role's first staff member whose worker is turned on and not at a usage limit. After two
+attempts at a level that failed or were rejected, the card goes to that level's `escalate_to`;
+when the top level has failed twice, `delegate` says the card needs re-planning.
 
 ```toml
 [org.cto]
