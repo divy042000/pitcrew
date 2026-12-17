@@ -512,6 +512,30 @@ expression: shapes
     "input": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "card_ids": {
+          "description": "The cards to queue, by id. Each must already exist.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "description": "The role that does them, from `[org]`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card_ids",
+        "role"
+      ],
+      "type": "object"
+    },
+    "name": "plan_submit"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
         "cli": {
           "description": "The reviewer: a worker from another vendor than the job's author.",
           "type": "string"

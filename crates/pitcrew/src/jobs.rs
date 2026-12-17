@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
-use pitcrew_core::ledger::escalation_rate;
+use pitcrew_core::ledger::{escalation_rate, expected_tokens};
 use pitcrew_core::org::{RoleKind, assign, entry_levels};
 use pitcrew_core::quota::{Window, weigh};
 use pitcrew_core::review::parse_verdict;
@@ -51,6 +51,12 @@ const REF_CHARS: usize = 8_000;
 const DIFF_CHARS: usize = 20_000;
 /// Output lines kept from each acceptance command.
 const TAIL_LINES: usize = 20;
+/// How often the scheduler looks for cards that are ready.
+const SCHEDULER_PERIOD: Duration = Duration::from_secs(2);
+/// Tokens a card is expected to use before pitcrew has seen any like it.
+const DEFAULT_CARD_TOKENS: u64 = 20_000;
+/// The share of a CLI's estimated allowance the scheduler leaves unused.
+const WINDOW_MARGIN: f64 = 0.15;
 /// Wait after a usage limit when the CLI doesn't say when it resets.
 const DEFAULT_PAUSE_MS: u64 = 60 * 60 * 1000;
 /// Pauses after which a job gives up.
@@ -485,6 +491,16 @@ impl JobManager {
     /// turned on and not at a usage limit. After two attempts at a level that
     /// failed or were rejected, the card goes up that level's `escalate_to`.
     pub fn delegate_role(self: &Arc<Self>, card_id: &str, role: &str) -> Result<Job, JobError> {
+        self.delegate_role_if(card_id, role, &|_| true)
+    }
+
+    /// Like [`delegate_role`](Self::delegate_role), but only to staff that `room` accepts.
+    fn delegate_role_if(
+        self: &Arc<Self>,
+        card_id: &str,
+        role: &str,
+        room: &dyn Fn(&str) -> bool,
+    ) -> Result<Job, JobError> {
         const TRIES_PER_LEVEL: usize = 2;
         let roles = &self.config.org;
         if !roles.contains_key(role) {
@@ -540,6 +556,7 @@ impl JobManager {
                 && self.config.runner(cli).enabled == Some(true)
                 && self.runners.contains_key(cli)
                 && self.limited_until(cli).is_none()
+                && room(cli)
         };
         let (cli, model) = assign(found, ready).ok_or_else(|| {
             JobError::Runner(format!("no staff of `{level}` can take work right now"))
@@ -745,6 +762,121 @@ impl JobManager {
                 manager.fail(id, &error.to_string());
             }
             manager.active().remove(&id);
+        });
+    }
+
+    /// Queues cards to go to `role` as soon as each is ready: its dependencies
+    /// merged, its epic not paused, and the CLI that would take it with room left
+    /// in its usage window. Cards are started by [`tick`](Self::tick), which
+    /// [`start_scheduler`](Self::start_scheduler) runs every two seconds.
+    pub fn submit(&self, card_ids: &[String], role: &str) -> Result<(), JobError> {
+        match self.config.org.get(role) {
+            None => return Err(JobError::Runner(format!("no role `{role}` in [org]"))),
+            Some(r) if r.kind == RoleKind::Principal => {
+                return Err(JobError::Runner(format!(
+                    "`{role}` is a principal; principals don't take cards"
+                )));
+            }
+            Some(_) => {}
+        }
+        // All or nothing: a typo in the last id queues none.
+        let cards = card_ids
+            .iter()
+            .map(|id| self.card(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        for card in cards {
+            self.store.enqueue(&card.id, role, now_ms())?;
+        }
+        Ok(())
+    }
+
+    /// The cards waiting to start, oldest first, with their roles.
+    pub fn queued(&self) -> Result<Vec<(String, String)>, JobError> {
+        Ok(self.store.queued()?)
+    }
+
+    /// Starts every queued card that is ready. Returns how many were started.
+    pub fn tick(self: &Arc<Self>) -> Result<usize, JobError> {
+        let now = now_ms();
+        let mut started = 0;
+        for (card_id, role) in self.store.queued()? {
+            let Ok(card) = self.card(&card_id) else {
+                self.drop_queued(&card_id, "the card can no longer be read");
+                continue;
+            };
+            if !self.dependencies_merged(&card)? {
+                continue;
+            }
+            let tokens = expected_tokens(&self.store.ledger()?, &role, card.difficulty)
+                .unwrap_or(DEFAULT_CARD_TOKENS);
+            // A card that costs more than u32::MAX tokens is as unaffordable as that.
+            let cost = f64::from(u32::try_from(tokens).unwrap_or(u32::MAX));
+            let room = |cli: &str| self.has_room(cli, cost, now);
+            match self.delegate_role_if(&card_id, &role, &room) {
+                Ok(_) => {
+                    self.store.dequeue(&card_id)?;
+                    started += 1;
+                }
+                // Nothing more can be done at this level: the founder re-plans.
+                Err(JobError::State(why)) if why.contains("needs re-planning") => {
+                    self.drop_queued(&card_id, &why);
+                }
+                // Not now: a paused epic, a limit, a full window. Try again later.
+                Err(_) => {}
+            }
+        }
+        Ok(started)
+    }
+
+    /// Whether `cli` has room in its usage window for `cost` more tokens.
+    fn has_room(&self, cli: &str, cost: f64, now: u64) -> bool {
+        let Ok(Some(mut window)) = self.store.get_window(cli) else {
+            return true;
+        };
+        window.roll(now);
+        window.may_start(cost, WINDOW_MARGIN, 0.0)
+    }
+
+    /// Whether every card `card` depends on has a merged job.
+    fn dependencies_merged(&self, card: &TaskCard) -> Result<bool, JobError> {
+        for dependency in &card.depends_on {
+            let merged = self
+                .store
+                .list(&JobFilter {
+                    card_id: Some(dependency.clone()),
+                    status: Some(JobStatus::Merged),
+                })?
+                .iter()
+                .any(|j| j.purpose == Purpose::Build);
+            if !merged {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Takes a card off the queue and records why, for the digest.
+    fn drop_queued(&self, card_id: &str, why: &str) {
+        let _ = self.store.dequeue(card_id);
+        let _ = self.log.append(&Record::new(
+            "unqueued",
+            json!({"card": card_id, "why": why}),
+        ));
+    }
+
+    /// Runs [`tick`](Self::tick) every two seconds until the manager is dropped.
+    /// Call once per process.
+    pub fn start_scheduler(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(SCHEDULER_PERIOD).await;
+                let Some(manager) = weak.upgrade() else {
+                    break;
+                };
+                // A failed tick is tried again at the next one.
+                let _ = manager.tick();
+            }
         });
     }
 

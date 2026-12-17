@@ -19,6 +19,12 @@ says why.
 | `review` | `job_id`, `cli`, optional `model` | a `review_job_id`, at once; the verdict is added to the reviewed job's `job_result` |
 | `job_apply` | `job_id` | merges a successful job; conflicts change nothing |
 
+`plan_submit` queues many saved cards for a role in one call. pitcrew starts each as soon as the
+cards it `depends_on` are merged, its epic isn't paused, and the CLI that would take it has room
+left in its usage window (estimated from the limits pitcrew has seen; see
+[Configuration](configuration.md)). It returns at once. A card that has already failed at every
+level of the ladder leaves the queue and is written to the log as `unqueued`, for you to re-plan.
+
 `review` asks a worker from a **different vendor** than the author to read the change and answer
 approve or reject, with reasons. A worker from the author's own vendor is refused, because the
 same company's models tend to share blind spots. An approving review marks the job approved; a

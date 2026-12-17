@@ -98,6 +98,15 @@ pub struct DiffArgs {
     pub page: Option<usize>,
 }
 
+/// Arguments for `plan_submit`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubmitArgs {
+    /// The cards to queue, by id. Each must already exist.
+    pub card_ids: Vec<String>,
+    /// The role that does them, from `[org]`.
+    pub role: String,
+}
+
 /// Arguments for `job_list`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListArgs {
@@ -155,6 +164,17 @@ impl HubServer {
             self.jobs
                 .create_card(&card)
                 .map(|()| json!({"card_id": card.id})),
+        )
+    }
+
+    #[tool(
+        description = "Queue many saved cards for a role from [org] in one call. pitcrew starts each as soon as the cards it depends_on are merged and the CLI has room in its usage window, so you needn't wait between them. Returns at once."
+    )]
+    async fn plan_submit(&self, Parameters(a): Parameters<SubmitArgs>) -> Reply {
+        reply(
+            self.jobs
+                .submit(&a.card_ids, &a.role)
+                .map(|()| json!({"queued": a.card_ids})),
         )
     }
 

@@ -1,0 +1,134 @@
+//! Submitted cards start when each is ready.
+
+// Test helpers: a failure here should stop the test at once.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::time::Duration;
+
+use common::{card, project, writer};
+use pitcrew::jobs::Approver;
+use pitcrew_core::JobStatus;
+use pitcrew_core::quota::Window;
+use pitcrew_runners::FakeRunner;
+use pitcrew_store::{JobFilter, Store};
+
+const WAIT: Duration = Duration::from_secs(30);
+const CHECK: &str = "git cat-file -e HEAD:out.txt";
+
+const ORG: &str = r#"
+[org.lead]
+kind = "lead"
+staff = ["codex:mid"]
+
+[org.sde2]
+kind = "engineer"
+staff = ["codex:big"]
+reports_to = "lead"
+
+[org.svp]
+kind = "principal"
+staff = ["claude:opus"]
+"#;
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(ToString::to_string).collect()
+}
+
+fn store(dir: &tempfile::TempDir) -> Store {
+    Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_waits_until_what_it_depends_on_is_merged() {
+    let (_dir, jobs) = project(ORG, vec![writer("codex")]);
+    jobs.create_card(&card("A", CHECK)).unwrap();
+    let mut b = card("B", CHECK);
+    b.depends_on = vec!["A".into()];
+    jobs.create_card(&b).unwrap();
+    jobs.create_card(&card("C", CHECK)).unwrap();
+    jobs.submit(&ids(&["A", "B", "C"]), "lead").unwrap();
+
+    // A and C are ready; B is not.
+    assert_eq!(jobs.tick().unwrap(), 2);
+    assert_eq!(
+        jobs.queued().unwrap(),
+        vec![("B".to_string(), "lead".to_string())]
+    );
+    assert_eq!(jobs.tick().unwrap(), 0);
+
+    let filter = JobFilter {
+        card_id: Some("A".into()),
+        status: None,
+    };
+    let a = jobs.list(&filter).unwrap().pop().expect("A was started");
+    assert_eq!(
+        jobs.wait(a.id, WAIT).await.unwrap().status,
+        JobStatus::Succeeded
+    );
+    // Succeeded is not merged: B still waits.
+    assert_eq!(jobs.tick().unwrap(), 0);
+
+    jobs.apply(a.id, Approver::Founder).await.unwrap();
+    assert_eq!(jobs.tick().unwrap(), 1);
+    assert_eq!(jobs.queued().unwrap().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_with_no_room_in_its_window_does_not_get_the_card() {
+    let (dir, jobs) = project(ORG, vec![writer("codex")]);
+    jobs.create_card(&card("W", CHECK)).unwrap();
+    jobs.submit(&ids(&["W"]), "lead").unwrap();
+
+    // Learned allowance 100,000, of which 95,000 is used: a 20,000 card won't fit.
+    let mut window = Window::new("codex", 5 * 3_600_000, pitcrew_store::now_ms());
+    window.limit_samples = vec![100_000.0];
+    window.used = 95_000.0;
+    store(&dir).put_window(&window).unwrap();
+    assert_eq!(jobs.tick().unwrap(), 0);
+    assert_eq!(jobs.queued().unwrap().len(), 1);
+
+    // Once the window has rolled over, it starts.
+    window.used = 0.0;
+    store(&dir).put_window(&window).unwrap();
+    assert_eq!(jobs.tick().unwrap(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_that_failed_at_every_level_leaves_the_queue_for_the_founder() {
+    let (dir, jobs) = project(ORG, vec![FakeRunner::succeeding("codex", "did nothing")]);
+    jobs.create_card(&card("F", CHECK)).unwrap();
+    for _ in 0..2 {
+        let job = jobs.delegate_role("F", "sde2").unwrap();
+        assert_eq!(
+            jobs.wait(job.id, WAIT).await.unwrap().status,
+            JobStatus::Failed
+        );
+    }
+    jobs.submit(&ids(&["F"]), "sde2").unwrap();
+    assert_eq!(jobs.tick().unwrap(), 0);
+    assert_eq!(jobs.queued().unwrap().len(), 0);
+    let log: String = std::fs::read_dir(dir.path().join(".pitcrew/logs"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(
+        log.contains("unqueued") && log.contains("re-planning"),
+        "{log}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn submitting_checks_every_card_and_the_role_first() {
+    let (_dir, jobs) = project(ORG, vec![writer("codex")]);
+    jobs.create_card(&card("S", CHECK)).unwrap();
+    assert!(jobs.submit(&ids(&["S", "missing"]), "lead").is_err());
+    assert_eq!(jobs.queued().unwrap().len(), 0, "all or nothing");
+    assert!(jobs.submit(&ids(&["S"]), "nobody").is_err());
+    assert!(jobs.submit(&ids(&["S"]), "svp").is_err(), "a principal");
+    // Submitting twice keeps one entry.
+    jobs.submit(&ids(&["S"]), "lead").unwrap();
+    jobs.submit(&ids(&["S"]), "lead").unwrap();
+    assert_eq!(jobs.queued().unwrap().len(), 1);
+}

@@ -715,6 +715,7 @@ pub async fn mcp(dir: &Path) -> Result<()> {
     }
     let workers = runners(&loaded.config);
     let jobs = JobManager::open(repo, loaded.config, workers)?;
+    jobs.start_scheduler();
     let resumed = jobs.resume_paused()?;
     if resumed > 0 {
         writeln!(std::io::stderr(), "resuming {resumed} paused job(s)")?;

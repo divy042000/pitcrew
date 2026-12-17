@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- `plan_submit` and a scheduler: submitted cards start as each one's dependencies are merged and its CLI has room in its window.
 - Usage windows per CLI, learned from the limits that are hit and shown in `pitcrew stats` (`[usage]`).
 - Sparse worktrees (`[brain] sparse_max_files`, off by default) for small cards, widened automatically if a check misses a file.
 - `pitcrew sync-instructions` writes the shared conventions into CLAUDE.md, AGENTS.md and GEMINI.md between markers.

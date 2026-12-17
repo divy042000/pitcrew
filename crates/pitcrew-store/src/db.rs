@@ -27,6 +27,11 @@ CREATE INDEX jobs_status ON jobs(status);",
     cli        TEXT PRIMARY KEY,
     data       TEXT NOT NULL
 );",
+    "CREATE TABLE queue (
+    card_id    TEXT PRIMARY KEY,
+    role       TEXT NOT NULL,
+    added_ms   INTEGER NOT NULL
+);",
 ];
 
 /// Why a database operation failed.
@@ -157,6 +162,33 @@ impl Store {
             params![entry.job_id.to_string(), serde_json::to_string(entry)?],
         )?;
         Ok(())
+    }
+
+    /// Queues a card for a role, keeping its place if it is already queued.
+    pub fn enqueue(&self, card_id: &str, role: &str, now_ms: u64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO queue (card_id, role, added_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(card_id) DO UPDATE SET role = excluded.role",
+            params![card_id, role, i64::try_from(now_ms).unwrap_or(i64::MAX)],
+        )?;
+        Ok(())
+    }
+
+    /// Queued cards as `(card, role)`, oldest first.
+    pub fn queued(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT card_id, role FROM queue ORDER BY added_ms, card_id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Takes a card off the queue. Returns whether it was there.
+    pub fn dequeue(&self, card_id: &str) -> Result<bool, StoreError> {
+        let removed = self
+            .conn()
+            .execute("DELETE FROM queue WHERE card_id = ?1", [card_id])?;
+        Ok(removed > 0)
     }
 
     /// The usage window kept for a CLI.

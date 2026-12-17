@@ -197,6 +197,26 @@ pub fn summarize(entries: &[LedgerEntry]) -> Vec<Row> {
 }
 
 /// The middle value; `None` if there are none or any is unknown.
+/// Tokens a card of this difficulty is expected to use at this role: the median
+/// over earlier attempts that reported tokens. `None` with no such attempts.
+#[must_use]
+pub fn expected_tokens(entries: &[LedgerEntry], role: &str, difficulty: Difficulty) -> Option<u64> {
+    let mut seen: Vec<u64> = entries
+        .iter()
+        .filter(|e| e.purpose == Purpose::Build)
+        .filter(|e| e.role.as_deref() == Some(role) && e.difficulty == Some(difficulty))
+        .filter_map(LedgerEntry::tokens)
+        .collect();
+    seen.sort_unstable();
+    let middle = seen.len() / 2;
+    let upper = *seen.get(middle)?;
+    if seen.len() % 2 == 1 {
+        return Some(upper);
+    }
+    let lower = *seen.get(middle.checked_sub(1)?)?;
+    Some(lower + (upper - lower) / 2)
+}
+
 fn median(values: Vec<Option<u64>>) -> Option<u64> {
     let mut known: Vec<u64> = values.into_iter().collect::<Option<_>>()?;
     known.sort_unstable();
