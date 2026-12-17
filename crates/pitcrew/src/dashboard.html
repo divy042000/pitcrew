@@ -17,6 +17,12 @@
 <h2>Jobs</h2><table id="jobs"></table>
 <h2>Workers</h2><table id="stats"></table>
 <h2>Organisation</h2><table id="org"></table>
+<details><summary>Edit the organisation</summary>
+  <p>Saving changes <code>pitcrew.toml</code>, which cancels the charter approval until you run
+  <code>pitcrew charter approve</code>.</p>
+  <textarea id="orgjson" rows="14" cols="80" spellcheck="false"></textarea><br>
+  <button id="orgsave">Save</button>
+</details>
 <script>
 const token = new URLSearchParams(location.search).get("token");
 function table(id, heads, rows) {
@@ -61,6 +67,22 @@ function decide(job, action) {
     if (confirm("Merge this change into your branch?")) return post("/api/decide", { job_id: job, action });
   };
 }
+let orgDirty = false;
+document.getElementById("orgjson").oninput = () => { orgDirty = true; };
+document.getElementById("orgsave").onclick = async () => {
+  const note = document.getElementById("note");
+  let org;
+  try { org = JSON.parse(document.getElementById("orgjson").value); }
+  catch (e) { note.textContent = "That isn't valid JSON: " + e.message; return; }
+  const res = await fetch("/api/org", {
+    method: "POST",
+    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
+    body: JSON.stringify(org),
+  });
+  note.textContent = res.ok ? "Saved. Run `pitcrew charter approve` to approve it again." : await res.text();
+  if (res.ok) orgDirty = false;
+  refresh();
+};
 async function refresh() {
   const status = document.getElementById("state");
   try {
@@ -79,6 +101,7 @@ async function refresh() {
       s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.status, j.note]));
     table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
       s.stats.map(r => [r.cli, r.model, r.difficulty, r.attempts, r.passed, r.accepted, r.tokens_per_accepted]));
+    if (!orgDirty) document.getElementById("orgjson").value = JSON.stringify(s.org, null, 2);
     table("org", ["Role", "Kind", "Staff", "Reports to"],
       Object.entries(s.org).map(([name, r]) => [name, r.kind, r.staff.join(", "), r.reports_to]));
   } catch (e) {

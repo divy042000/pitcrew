@@ -42,3 +42,9 @@ ended, and the tokens and time it used. `pitcrew stats` shows, for each worker, 
 difficulty, how many attempts passed the checks, how many were merged, and the median tokens per
 merged card. That last figure counts every attempt on the card, including failed ones. It shows
 `-` when a CLI did not report its tokens.
+
+The dashboard can also edit the organisation chart: change who staffs each role in the box under the
+chart and press Save. Only the `[org]` table of `pitcrew.toml` is replaced, so comments elsewhere in
+the file stay (comments inside `[org]` are lost). A change that doesn't pass the same checks as
+`pitcrew config check` is refused with the reason and the file is left alone. Saving changes
+`pitcrew.toml`, which cancels the charter approval until you run `pitcrew charter approve`.

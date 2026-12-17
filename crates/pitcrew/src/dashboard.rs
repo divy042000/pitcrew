@@ -84,6 +84,7 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
         .route("/api/state", get(state))
         .route("/api/decide", post(decide))
         .route("/api/pause", post(pause))
+        .route("/api/org", post(org))
         .layer(middleware::from_fn_with_state(project.clone(), guard))
         .with_state(project)
 }
@@ -201,6 +202,36 @@ async fn decide(State(project): State<Arc<Project>>, headers: HeaderMap, body: B
     match result {
         Ok(action) => Json(json!({"done": action})).into_response(),
         Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
+    }
+}
+
+/// Replaces the `[org]` table of `pitcrew.toml`. That changes the file, so the
+/// charter has to be approved again.
+async fn org(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(org) = serde_json::from_slice::<
+        std::collections::BTreeMap<String, pitcrew_core::org::Role>,
+    >(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "expected {role: {kind, staff, reports_to?, escalate_to?}}",
+        )
+            .into_response();
+    };
+    let path = project.repo.root().join(crate::commands::CONFIG_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    match crate::config_edit::replace_org(&text, &org) {
+        Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+        Ok(edited) => match std::fs::write(&path, edited) {
+            Ok(()) => Json(json!({
+                "saved": true,
+                "note": "Saving changes pitcrew.toml, which cancels the charter approval until you run `pitcrew charter approve`."
+            }))
+            .into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        },
     }
 }
 

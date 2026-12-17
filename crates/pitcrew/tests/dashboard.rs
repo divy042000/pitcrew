@@ -204,3 +204,43 @@ async fn the_page_can_pause_and_resume() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!paused.exists());
 }
+
+const ORG_FILE: &str = "[org.svp]\nkind = \"principal\"\nstaff = [\"claude:opus\"]\n\n[org.lead]\nkind = \"lead\"\nstaff = [\"codex:mid\"]\n\n[org.sde]\nkind = \"engineer\"\nstaff = [\"codex:old\"]\nreports_to = \"lead\"\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_org_can_be_edited_and_a_bad_edit_changes_nothing() {
+    let (dir, _jobs) = project("", vec![]);
+    let file = dir.path().join("pitcrew.toml");
+    let original = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        format!("# keep this comment\n{}\n{ORG_FILE}", original.trim_start()),
+    )
+    .unwrap();
+    let before = std::fs::read_to_string(&file).unwrap();
+
+    let bad = r#"{"sde":{"kind":"engineer","staff":["nonsense"]}}"#;
+    let (status, why) = post(dir.path(), "/api/org", &GOOD, bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert_ne!(why, "");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    let good = r#"{"svp":{"kind":"principal","staff":["claude:opus"]},"lead":{"kind":"lead","staff":["codex:mid"]},"sde":{"kind":"engineer","staff":["codex:new"],"reports_to":"lead"}}"#;
+    let (status, text) = post(dir.path(), "/api/org", &GOOD, good).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("charter approval"), "{text}");
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.contains("# keep this comment") && after.contains("codex:new"),
+        "{after}"
+    );
+
+    let (status, _) = post(
+        dir.path(),
+        "/api/org",
+        &[("content-type", "application/json")],
+        good,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

@@ -3,6 +3,7 @@
 pub mod breaker;
 pub mod charter;
 pub mod commands;
+pub mod config_edit;
 pub mod dashboard;
 pub mod inbox;
 pub mod jobs;
