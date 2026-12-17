@@ -112,8 +112,13 @@ type Group = (String, Option<String>, Option<String>);
 /// credited to the attempt that was merged.
 #[must_use]
 pub fn summarize(entries: &[LedgerEntry]) -> Vec<Row> {
+    // Reviews and test-writing jobs aren't attempts at the card itself.
+    let entries: Vec<&LedgerEntry> = entries
+        .iter()
+        .filter(|e| e.purpose == Purpose::Build)
+        .collect();
     let mut card_tokens: HashMap<&str, Option<u64>> = HashMap::new();
-    for entry in entries {
+    for entry in &entries {
         let total = card_tokens.entry(&entry.card_id).or_insert(Some(0));
         *total = total.zip(entry.tokens()).map(|(a, b)| a.saturating_add(b));
     }

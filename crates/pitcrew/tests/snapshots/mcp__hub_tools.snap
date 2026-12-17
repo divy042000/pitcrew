@@ -480,5 +480,34 @@ expression: shapes
       "type": "object"
     },
     "name": "job_wait"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cli": {
+          "description": "The reviewer: a worker from another vendor than the job's author.",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job whose change to review.",
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model; the worker's default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "job_id",
+        "cli"
+      ],
+      "type": "object"
+    },
+    "name": "review"
   }
 ]

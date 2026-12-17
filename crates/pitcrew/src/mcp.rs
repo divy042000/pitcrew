@@ -41,6 +41,18 @@ pub struct DelegateArgs {
     pub model: Option<String>,
 }
 
+/// Arguments for `review`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ReviewArgs {
+    /// The job whose change to review.
+    pub job_id: String,
+    /// The reviewer: a worker from another vendor than the job's author.
+    pub cli: String,
+    /// Model; the worker's default when absent.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 /// Arguments for `job_wait`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct WaitArgs {
@@ -131,6 +143,17 @@ impl HubServer {
                 |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
             ),
         )
+    }
+
+    #[tool(
+        description = "Ask a worker from a different vendor to review a finished job's change. Returns a review job_id; wait for it with job_wait, then read the verdict in job_result of the reviewed job."
+    )]
+    async fn review(&self, Parameters(a): Parameters<ReviewArgs>) -> Reply {
+        let started = match job_id(&a.job_id) {
+            Ok(id) => self.jobs.review(id, &a.cli, a.model),
+            Err(e) => Err(e),
+        };
+        reply(started.map(|j| json!({"review_job_id": j.id, "cli": j.cli, "status": j.status})))
     }
 
     #[tool(

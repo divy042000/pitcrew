@@ -7,6 +7,7 @@ use ulid::Ulid;
 
 use crate::card::Risk;
 use crate::event::{ErrorCode, Usage};
+use crate::review::Review;
 
 /// Where a job is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -137,6 +138,12 @@ pub struct Job {
     /// The org-chart role it ran as, if it was given to a role.
     #[serde(default)]
     pub role: Option<String>,
+    /// For a review job: the job whose change it reviews.
+    #[serde(default)]
+    pub reviews_job: Option<Ulid>,
+    /// Answers from reviewers of this job's change.
+    #[serde(default)]
+    pub reviews: Vec<Review>,
 }
 
 impl Job {
@@ -165,6 +172,8 @@ impl Job {
             risk_reasons: Vec::new(),
             purpose: Purpose::default(),
             role: None,
+            reviews_job: None,
+            reviews: Vec::new(),
         }
     }
 

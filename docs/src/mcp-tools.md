@@ -15,7 +15,13 @@ says why.
 | `job_diff` | `job_id`, optional `path` and `page` | the unified diff, one page at a time |
 | `job_cancel` | `job_id` | confirmation |
 | `job_list` | optional `card_id` and `status` | matching jobs |
+| `review` | `job_id`, `cli`, optional `model` | a `review_job_id`, at once; the verdict is added to the reviewed job's `job_result` |
 | `job_apply` | `job_id` | merges a successful job; conflicts change nothing |
+
+`review` asks a worker from a **different vendor** than the author to read the change and answer
+approve or reject, with reasons. A worker from the author's own vendor is refused, because the
+same company's models tend to share blind spots. An approving review marks the job approved; a
+rejecting one marks it rejected.
 
 `card_create` matters for safety: pitcrew runs a card's acceptance commands on your machine,
 without a sandbox. See [Vendor terms and safety](terms-and-safety.md).

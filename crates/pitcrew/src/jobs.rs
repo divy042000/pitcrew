@@ -7,10 +7,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
 use pitcrew_core::{
-    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Risk, TaskCard, Usage,
+    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Purpose, Review, Risk,
+    TaskCard, Usage,
 };
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
 use pitcrew_runners::probe::find_program;
@@ -36,6 +38,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const SUMMARY_CHARS: usize = 6_000;
 /// Longest brain file copied into a worker's prompt.
 const REF_CHARS: usize = 8_000;
+/// Characters of a diff given to a reviewer.
+const DIFF_CHARS: usize = 20_000;
 /// Output lines kept from each acceptance command.
 const TAIL_LINES: usize = 20;
 /// Wait after a usage limit when the CLI doesn't say when it resets.
@@ -185,6 +189,8 @@ pub struct JobResult {
     pub risk_reasons: Vec<String>,
     /// Where the change is.
     pub worktree: Option<PathBuf>,
+    /// What reviewers from other vendors said.
+    pub reviews: Vec<Review>,
 }
 
 /// Runs and tracks jobs for one repository.
@@ -284,16 +290,8 @@ impl JobManager {
         Ok(card)
     }
 
-    /// Queues a card for a worker and returns at once.
-    pub fn delegate(
-        self: &Arc<Self>,
-        card_id: &str,
-        cli: &str,
-        model: Option<String>,
-    ) -> Result<Job, JobError> {
-        let card = self.card(card_id)?;
-        // Checked again because the card file may have been edited by hand.
-        self.allowed(&card)?;
+    /// The runner for `cli`, if a job may be given to it.
+    fn worker(&self, cli: &str) -> Result<Arc<dyn Runner>, JobError> {
         if cli == self.config.hub {
             return Err(JobError::Runner(format!(
                 "`{cli}` is the hub, so it can't also be a worker"
@@ -304,9 +302,159 @@ impl JobManager {
                 "runner `{cli}` is turned off in pitcrew.toml"
             )));
         }
-        let runner = self.runners.get(cli).cloned().ok_or_else(|| {
+        self.runners.get(cli).cloned().ok_or_else(|| {
             JobError::Runner(format!("runner `{cli}` isn't available in this build"))
+        })
+    }
+
+    /// Asks `cli` to review a finished job's change. It must be from another
+    /// vendor than the author. Returns the review job at once; its answer is
+    /// recorded on the reviewed job.
+    pub fn review(
+        self: &Arc<Self>,
+        job_id: Ulid,
+        cli: &str,
+        model: Option<String>,
+    ) -> Result<Job, JobError> {
+        let target = self.store.get(job_id)?;
+        if target.purpose != Purpose::Build || target.status != JobStatus::Succeeded {
+            return Err(JobError::State(
+                "only a finished, successful job can be reviewed".into(),
+            ));
+        }
+        if self.config.vendor(cli) == self.config.vendor(&target.cli) {
+            return Err(JobError::Runner(format!(
+                "`{cli}` is from the same vendor as the author (`{}`); pick a worker from \
+                 another vendor",
+                target.cli
+            )));
+        }
+        let runner = self.worker(cli)?;
+        let worktree = self
+            .worktree_of(&target)
+            .ok_or_else(|| JobError::State("this job's worktree is gone".into()))?;
+        let card = self.card(&target.card_id)?;
+        let mut job = Job::new(target.card_id.clone(), cli, target.attempt);
+        job.model = model;
+        job.purpose = Purpose::Review;
+        job.reviews_job = Some(target.id);
+        self.store.insert(&job)?;
+        self.note(
+            &job,
+            "status",
+            json!({"status": job.status, "cli": cli, "reviews": target.id}),
+        )?;
+
+        let (stop, stopped) = watch::channel(false);
+        self.active().insert(job.id, stop);
+        let manager = Arc::clone(self);
+        let started = job.clone();
+        tokio::spawn(async move {
+            let id = started.id;
+            if let Err(error) = manager
+                .run_review(started, card, runner, worktree, stopped)
+                .await
+            {
+                manager.fail(id, &error.to_string());
+            }
+            manager.active().remove(&id);
+        });
+        Ok(job)
+    }
+
+    /// Runs a review and records the verdict on the reviewed job.
+    async fn run_review(
+        self: &Arc<Self>,
+        job: Job,
+        card: TaskCard,
+        runner: Arc<dyn Runner>,
+        worktree: Worktree,
+        mut cancelled: watch::Receiver<bool>,
+    ) -> Result<(), JobError> {
+        let Some(_permit) = self.turn(&job.cli, &mut cancelled).await? else {
+            return self.finish(job.id, |j| j.status = JobStatus::Cancelled);
+        };
+        let job = self
+            .store
+            .update(job.id, |j| j.status = JobStatus::Running)?;
+        let outcome = self
+            .work(&job, &card, &worktree, runner, &mut cancelled)
+            .await?;
+        if let Some((code, message)) = outcome.error {
+            if matches!(code, ErrorCode::RateLimited | ErrorCode::QuotaExhausted) {
+                let until = outcome
+                    .resets_at_ms
+                    .unwrap_or_else(|| now_ms().saturating_add(DEFAULT_PAUSE_MS));
+                self.limit(&job.cli, until);
+            }
+            return self.finish(job.id, |j| {
+                j.status = if code == ErrorCode::Cancelled {
+                    JobStatus::Cancelled
+                } else {
+                    JobStatus::Failed
+                };
+                j.error = Some(code);
+                j.session_id = outcome.session_id;
+                j.usage = outcome.usage;
+                j.summary = Some(clip(&message, SUMMARY_CHARS));
+            });
+        }
+        let text = outcome.final_text.unwrap_or_default();
+        let Some((approve, reasons)) = parse_verdict(&text) else {
+            return self.finish(job.id, |j| {
+                j.status = JobStatus::Failed;
+                j.error = Some(ErrorCode::ParseError);
+                j.session_id = outcome.session_id;
+                j.usage = outcome.usage;
+                j.summary = Some("the reviewer gave no verdict".into());
+            });
+        };
+        let target = job
+            .reviews_job
+            .ok_or_else(|| JobError::State("a review job names no job to review".into()))?;
+        let review = Review {
+            review_job: job.id,
+            cli: job.cli.clone(),
+            vendor: self.config.vendor(&job.cli),
+            approve,
+            reasons,
+        };
+        self.finish(job.id, |j| {
+            j.status = JobStatus::Succeeded;
+            j.session_id = outcome.session_id;
+            j.usage = outcome.usage;
+            j.summary = Some(clip(&text, SUMMARY_CHARS));
         })?;
+        let reviewed = self.store.update(target, |t| {
+            t.reviews.push(review.clone());
+            // A job already merged, cancelled or decided keeps its status.
+            if t.status == JobStatus::Succeeded {
+                t.status = if review.approve {
+                    JobStatus::Approved
+                } else {
+                    JobStatus::Rejected
+                };
+            }
+        })?;
+        self.note(
+            &reviewed,
+            "review",
+            json!({"by": review.cli, "vendor": review.vendor, "approve": review.approve,
+                   "reasons": review.reasons}),
+        )
+    }
+
+    /// Queues a card for a worker and returns at once.
+    pub fn delegate(
+        self: &Arc<Self>,
+        card_id: &str,
+        cli: &str,
+        model: Option<String>,
+    ) -> Result<Job, JobError> {
+        let card = self.card(card_id)?;
+        // Checked again because the card file may have been edited by hand.
+        self.allowed(&card)?;
+        let runner = self.worker(cli)?;
         for dependency in &card.depends_on {
             let filter = JobFilter {
                 card_id: Some(dependency.clone()),
@@ -333,7 +481,8 @@ impl JobManager {
                 busy.id
             )));
         }
-        let attempt = u32::try_from(earlier.len())
+        let builds = earlier.iter().filter(|j| j.purpose == Purpose::Build);
+        let attempt = u32::try_from(builds.count())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
         let mut job = Job::new(card.id.clone(), cli, attempt);
@@ -618,10 +767,15 @@ impl JobManager {
         cancelled: &mut watch::Receiver<bool>,
     ) -> Result<Outcome, JobError> {
         // With a session to resume, the worker already knows the task.
-        let prompt = match (job.pauses, &job.session_id) {
-            (0, _) => self.prompt(card),
-            (_, Some(_)) => CONTINUE.to_string(),
-            (_, None) => format!("{}\n{CONTINUE}", self.prompt(card)),
+        let reviewing = job.purpose == Purpose::Review;
+        let prompt = if reviewing {
+            self.review_prompt(card, &self.repo.diff(worktree, None)?)
+        } else {
+            match (job.pauses, &job.session_id) {
+                (0, _) => self.prompt(card),
+                (_, Some(_)) => CONTINUE.to_string(),
+                (_, None) => format!("{}\n{CONTINUE}", self.prompt(card)),
+            }
         };
         self.note(job, "prompt", self.redact(json!({"text": prompt})))?;
         let request = RunRequest {
@@ -629,6 +783,7 @@ impl JobManager {
             cwd: worktree.path.clone(),
             model: job.model.clone(),
             permission: match self.config.permissions.default {
+                _ if reviewing => Permission::ReadOnly,
                 Permission::Full => Permission::Edit,
                 other => other,
             },
@@ -801,6 +956,26 @@ impl JobManager {
 
     /// The instructions every worker gets, built the same way for all of them.
     fn prompt(&self, card: &TaskCard) -> String {
+        self.brief(card)
+            + "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n"
+    }
+
+    /// What a reviewer is given: the card and a diff, and how to answer.
+    fn review_prompt(&self, card: &TaskCard, diff: &str) -> String {
+        format!(
+            "You are reviewing a change that another worker made for the task below. Review \
+             only: do not edit files.\n\n{}\nThe change, as a diff:\n{}\n\nCheck that the \
+             change does what the task asks, keeps the interfaces and touches nothing it should \
+             not. End your answer with one line of JSON exactly like \
+             {{\"approve\": true, \"reasons\": [\"short reason\"]}}; use false if the change \
+             should not be merged.\n",
+            self.brief(card),
+            clip(diff, DIFF_CHARS)
+        )
+    }
+
+    /// The task itself: goal, checks, scope, interfaces and background.
+    fn brief(&self, card: &TaskCard) -> String {
         let list = |items: &[String]| {
             items.iter().fold(String::new(), |mut out, item| {
                 // Writing to a String can't fail.
@@ -839,7 +1014,7 @@ impl JobManager {
                 let _ = write!(p, "\n--- {reference} ---\n{}\n", clip(&text, REF_CHARS));
             }
         }
-        p + "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n"
+        p
     }
 
     /// A brain file named by a card, if it is inside the brain.
@@ -913,6 +1088,7 @@ impl JobManager {
             risk: job.risk,
             risk_reasons: job.risk_reasons,
             worktree: job.worktree,
+            reviews: job.reviews,
         })
     }
 
@@ -1020,6 +1196,11 @@ impl JobManager {
     /// Calling this is the approval. A high-risk change needs the founder.
     pub async fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
         let job = self.store.get(id)?;
+        if job.purpose != Purpose::Build {
+            return Err(JobError::State(
+                "only a job that built the card's change can be applied".into(),
+            ));
+        }
         if !matches!(job.status, JobStatus::Succeeded | JobStatus::Approved) {
             return Err(JobError::State(format!(
                 "only a successful job can be applied; this one is {}",

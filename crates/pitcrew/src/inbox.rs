@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use pitcrew_core::{Job, JobStatus};
+use pitcrew_core::{Job, JobStatus, Purpose};
 
 /// Jobs whose change is waiting to be approved, oldest first.
 #[must_use]
 pub fn waiting(jobs: &[Job]) -> Vec<&Job> {
     jobs.iter()
+        .filter(|j| j.purpose == Purpose::Build)
         .filter(|j| matches!(j.status, JobStatus::Succeeded | JobStatus::Approved))
         .collect()
 }

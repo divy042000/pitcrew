@@ -8,6 +8,7 @@ pub mod event;
 pub mod job;
 pub mod ledger;
 pub mod org;
+pub mod review;
 pub mod risk;
 pub mod verify;
 
@@ -16,4 +17,5 @@ pub use config::{Config, ConfigError, LoadedConfig, RoutePick, RunnerConfig, Ver
 pub use event::{ErrorCode, Event, Permission, Usage};
 pub use job::{Job, JobStatus, Purpose, TransitionError};
 pub use ledger::LedgerEntry;
+pub use review::Review;
 pub use verify::CommandError;
