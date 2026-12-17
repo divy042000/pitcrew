@@ -146,6 +146,7 @@ edits `pitcrew.toml` itself, because that would cancel your approval of the char
 [brain]
 bundle = false          # off until it has been measured to help
 budget_tokens = 8000
+sparse_max_files = 0    # 0 = off; e.g. 3 gives cards naming up to 3 files a smaller checkout
 ```
 
 With `bundle = true`, each worker is given the smallest useful context instead of every file the
@@ -164,3 +165,8 @@ exist is skipped unless you pass `--create`.
 
 `GEMINI.md` is the file the Gemini CLI reads; the name Antigravity reads has not been confirmed,
 so check it before relying on this for that CLI.
+
+With `sparse_max_files` above 0, a card that names that many files or fewer gets a worktree holding
+only the folders those files are in (plus the files at the top of the project). If one of its
+checks then fails with a "file not found" message, pitcrew widens the worktree to everything, once,
+records a `widened` event and runs the checks again.

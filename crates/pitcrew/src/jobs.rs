@@ -923,7 +923,7 @@ impl JobManager {
                 Some(existing) => existing,
                 None => match self.worktree_of(&job) {
                     Some(existing) => existing,
-                    None => self.repo.create(&card.id, job.attempt)?,
+                    None => self.checkout(&card, job.attempt)?,
                 },
             };
             // Another pitcrew may have picked up the same paused job.
@@ -966,6 +966,32 @@ impl JobManager {
         };
         self.conclude(&job, &card, &worktree, outcome, cancelled)
             .await
+    }
+
+    /// Whether the card gets a worktree with only the folders it needs.
+    fn is_sparse(&self, card: &TaskCard) -> bool {
+        let most = self.config.brain.sparse_max_files;
+        most > 0 && !card.files_in_scope.is_empty() && card.files_in_scope.len() <= most
+    }
+
+    /// A new worktree for an attempt at `card`: sparse when the card is small
+    /// enough, else whole.
+    fn checkout(&self, card: &TaskCard, attempt: u32) -> Result<Worktree, JobError> {
+        if self.is_sparse(card) {
+            let paths: Vec<String> = card
+                .files_in_scope
+                .iter()
+                .chain(&card.do_not_change)
+                .chain(&card.frozen_tests)
+                .cloned()
+                .collect();
+            match self.repo.create_sparse(&card.id, attempt, &paths) {
+                // A path git can't use: give the worker the whole project instead.
+                Err(GitError::BadPath(_)) => {}
+                other => return Ok(other?),
+            }
+        }
+        Ok(self.repo.create(&card.id, attempt)?)
     }
 
     /// Waits for a free slot on `cli`, and for any usage limit on it to reset.
@@ -1181,7 +1207,7 @@ impl JobManager {
         let (rated, reasons) = classify(&changes, &self.config.charter.protected);
         let rated = rated.max(card.risk);
         let results = self
-            .accept(card, &worktree.path, tests, cancelled.clone())
+            .check_change(job, card, worktree, tests, cancelled.clone())
             .await?;
         for result in &results {
             self.note(
@@ -1272,6 +1298,35 @@ impl JobManager {
         let dir = self.repo.root().join(".pitcrew/results");
         fs::create_dir_all(&dir)?;
         Ok(dir.join(format!("{id}.json")))
+    }
+
+    /// Runs the checks on a change. A check that can't find a file may only be
+    /// missing it from a sparse checkout: the worktree is then widened to
+    /// everything, once, and the checks run again.
+    async fn check_change(
+        &self,
+        job: &Job,
+        card: &TaskCard,
+        worktree: &Worktree,
+        tests_only: bool,
+        cancelled: watch::Receiver<bool>,
+    ) -> Result<Vec<CommandResult>, JobError> {
+        let results = self
+            .accept(card, &worktree.path, tests_only, cancelled.clone())
+            .await?;
+        let lost = results
+            .iter()
+            .any(|r| r.exit != Some(0) && names_a_missing_file(&r.tail));
+        if !(self.is_sparse(card) && lost && self.repo.widen_all(worktree).is_ok()) {
+            return Ok(results);
+        }
+        self.note(
+            job,
+            "widened",
+            json!({"why": "a check couldn't find a file"}),
+        )?;
+        self.accept(card, &worktree.path, tests_only, cancelled)
+            .await
     }
 
     /// Checks a change, cheapest first: the project's formatter, then its
@@ -1700,6 +1755,20 @@ impl JobManager {
         self.repo.remove(&wt)?;
         Ok(())
     }
+}
+
+/// Whether a command's output says that a file wasn't there.
+fn names_a_missing_file(output: &str) -> bool {
+    let output = output.to_ascii_lowercase();
+    [
+        "no such file",
+        "not found",
+        "cannot find",
+        "could not find",
+        "does not exist",
+    ]
+    .iter()
+    .any(|phrase| output.contains(phrase))
 }
 
 /// Why a tests job's change is not acceptable, if it isn't: it may write only

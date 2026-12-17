@@ -27,6 +27,9 @@ pub enum GitError {
     /// The card id can't be used as a branch name.
     #[error("card id `{0}` can't be used in a branch name")]
     BadId(String),
+    /// A path points outside the project.
+    #[error("`{0}` must be a relative path inside the project")]
+    BadPath(String),
     /// Merging would mix the job's change with the user's unsaved work.
     #[error("you have uncommitted changes; commit or stash them before applying a job")]
     DirtyTree,
@@ -140,6 +143,97 @@ impl Repo {
         let path = self.root.join(WORKTREE_DIR).join(&name);
         git!(&self.root, "worktree", "add", "-b", branch, path, base)?;
         Ok(Worktree { path, branch, base })
+    }
+
+    /// Like [`create`](Self::create), but checks out only the folders holding
+    /// `paths` (a path may be a file, which stands for its folder) and the files
+    /// at the top of the project. Smaller checkouts are quicker to read and show
+    /// a worker less to wander through.
+    pub fn create_sparse(
+        &self,
+        card_id: &str,
+        attempt: u32,
+        paths: &[String],
+    ) -> Result<Worktree, GitError> {
+        if !is_valid_id(card_id) {
+            return Err(GitError::BadId(card_id.to_string()));
+        }
+        let base = git!(&self.root, "rev-parse", "--verify", "HEAD")
+            .map_err(|_| GitError::NoCommits)?
+            .trim()
+            .to_string();
+        let folders = self.folders_for(&base, paths)?;
+        let name = format!("{card_id}-{attempt}");
+        let branch = format!("pitcrew/{name}");
+        let path = self.root.join(WORKTREE_DIR).join(&name);
+        git!(
+            &self.root,
+            "worktree",
+            "add",
+            "--no-checkout",
+            "-b",
+            branch,
+            path,
+            base
+        )?;
+        let wt = Worktree { path, branch, base };
+        git!(&wt.path, "sparse-checkout", "init", "--cone")?;
+        if !folders.is_empty() {
+            let mut args: Vec<&OsStr> = vec![OsStr::new("sparse-checkout"), OsStr::new("set")];
+            args.extend(folders.iter().map(OsStr::new));
+            git(&wt.path, &args)?;
+        }
+        git!(&wt.path, "checkout")?;
+        Ok(wt)
+    }
+
+    /// Adds the folders holding `paths` to a sparse worktree.
+    pub fn widen(&self, wt: &Worktree, paths: &[String]) -> Result<(), GitError> {
+        let folders = self.folders_for(&wt.base, paths)?;
+        if folders.is_empty() {
+            return Ok(());
+        }
+        let mut args: Vec<&OsStr> = vec![OsStr::new("sparse-checkout"), OsStr::new("add")];
+        args.extend(folders.iter().map(OsStr::new));
+        git(&wt.path, &args)?;
+        Ok(())
+    }
+
+    /// Makes a sparse worktree a full one.
+    pub fn widen_all(&self, wt: &Worktree) -> Result<(), GitError> {
+        git!(&wt.path, "sparse-checkout", "disable")?;
+        Ok(())
+    }
+
+    /// The folders to check out for `paths` as they are in commit `base`: a
+    /// folder stands for itself, and a file, or a path that doesn't exist yet,
+    /// for the folder it is in. Files at the top need none.
+    fn folders_for(&self, base: &str, paths: &[String]) -> Result<Vec<String>, GitError> {
+        let mut folders: Vec<String> = Vec::new();
+        for path in paths {
+            let clean = path.trim().trim_end_matches('/');
+            let inside = !clean.is_empty()
+                && Path::new(clean)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !inside {
+                return Err(GitError::BadPath(path.clone()));
+            }
+            let spec = format!("{base}:{clean}");
+            let is_folder =
+                git!(&self.root, "cat-file", "-t", spec).is_ok_and(|kind| kind.trim() == "tree");
+            let folder = if is_folder {
+                Some(clean)
+            } else {
+                clean.rsplit_once('/').map(|(parent, _)| parent)
+            };
+            if let Some(folder) = folder
+                && !folders.iter().any(|f| f == folder)
+            {
+                folders.push(folder.to_string());
+            }
+        }
+        Ok(folders)
     }
 
     /// The commit a job branch and the current branch share, for a worktree
@@ -313,6 +407,58 @@ mod tests {
         git!(root, "commit", "-q", "-m", "init").unwrap();
         let repo = Repo::discover(root).unwrap();
         (dir, repo)
+    }
+
+    #[test]
+    fn a_sparse_worktree_holds_only_the_needed_folders() {
+        let (dir, repo) = repo();
+        let root = dir.path();
+        for (folder, file) in [("src/api", "x.rs"), ("web", "y.js"), ("docs", "d.md")] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join(file), "x\n").unwrap();
+        }
+        git!(root, "add", "-A").unwrap();
+        git!(root, "commit", "-q", "-m", "more").unwrap();
+
+        // A file stands for its folder; a top-level file needs none.
+        let wt = repo
+            .create_sparse("S-1", 1, &["src/api/x.rs".into(), "a.txt".into()])
+            .unwrap();
+        assert!(
+            wt.path.join("a.txt").exists(),
+            "top-level files are always there"
+        );
+        assert!(wt.path.join("src/api/x.rs").exists());
+        assert!(!wt.path.join("web").exists());
+        assert!(!wt.path.join("docs").exists());
+
+        // Work in it commits and diffs like any other worktree.
+        fs::write(wt.path.join("src/api/new.rs"), "n\n").unwrap();
+        assert!(repo.commit_all(&wt, "add").unwrap());
+        assert_eq!(repo.diffstat(&wt).unwrap().files, 1);
+
+        repo.widen(&wt, &["web/y.js".into()]).unwrap();
+        assert!(wt.path.join("web/y.js").exists());
+        assert!(!wt.path.join("docs").exists());
+        repo.widen_all(&wt).unwrap();
+        assert!(wt.path.join("docs/d.md").exists());
+        repo.remove(&wt).unwrap();
+    }
+
+    #[test]
+    fn a_folder_path_is_kept_whole_and_bad_paths_are_refused() {
+        let (dir, repo) = repo();
+        fs::create_dir_all(dir.path().join("src/api")).unwrap();
+        fs::write(dir.path().join("src/api/x.rs"), "x\n").unwrap();
+        fs::write(dir.path().join("src/top.rs"), "x\n").unwrap();
+        git!(dir.path(), "add", "-A").unwrap();
+        git!(dir.path(), "commit", "-q", "-m", "more").unwrap();
+        let wt = repo.create_sparse("S-2", 1, &["src/api".into()]).unwrap();
+        assert!(wt.path.join("src/api/x.rs").exists());
+        for bad in ["../x", "/etc/passwd", "", "a/../../b"] {
+            let error = repo.create_sparse("S-3", 1, &[bad.into()]).unwrap_err();
+            assert!(matches!(error, GitError::BadPath(_)), "{bad:?}");
+        }
     }
 
     #[test]

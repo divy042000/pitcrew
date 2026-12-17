@@ -214,6 +214,11 @@ pub struct BrainSettings {
     /// The most tokens of context in a bundle.
     #[serde(default = "default_budget")]
     pub budget_tokens: usize,
+    /// Cards that name this many files or fewer get a worktree holding only the
+    /// folders those files are in. 0 turns it off. If a check then reports a
+    /// missing file, the worktree is widened to everything and the checks rerun.
+    #[serde(default)]
+    pub sparse_max_files: usize,
 }
 
 fn default_budget() -> usize {
@@ -225,6 +230,7 @@ impl Default for BrainSettings {
         Self {
             bundle: false,
             budget_tokens: default_budget(),
+            sparse_max_files: 0,
         }
     }
 }

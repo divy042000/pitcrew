@@ -436,3 +436,71 @@ async fn a_tiny_budget_names_what_was_left_out() {
     );
     assert!(prompt.contains("brain/notes.md"), "{prompt}");
 }
+
+fn log_text(dir: &std::path::Path) -> String {
+    fs::read_dir(dir.join(".pitcrew/logs"))
+        .unwrap()
+        .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect()
+}
+
+/// Commits a `docs/d.md` and a `src/a.txt` to the project.
+fn add_files(dir: &std::path::Path) {
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("docs/d.md"), "docs\n").unwrap();
+    fs::write(dir.join("src/a.txt"), "a\n").unwrap();
+    for args in [&["add", "-A"][..], &["commit", "-q", "-m", "files"]] {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    }
+}
+
+const NEEDS_DOCS: &str = "[verify]\nallow = [\"git hash-object\"]\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_card_gets_a_sparse_checkout_that_widens_when_a_check_needs_more() {
+    let config = format!("[brain]\nsparse_max_files = 2\n{NEEDS_DOCS}");
+    let (dir, jobs) = project(&config, vec![writer("codex")]);
+    add_files(dir.path());
+    let mut c = card("W-1", "git hash-object docs/d.md");
+    c.files_in_scope = vec!["src/a.txt".into()];
+    jobs.create_card(&c).unwrap();
+    let id = jobs.delegate("W-1", "codex", None).unwrap().id;
+    let done = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
+    assert!(log_text(dir.path()).contains("\"widened\""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_setting_nothing_is_sparse_or_widened() {
+    let (dir, jobs) = project(NEEDS_DOCS, vec![writer("codex")]);
+    add_files(dir.path());
+    let mut c = card("W-2", "git hash-object docs/d.md");
+    c.files_in_scope = vec!["src/a.txt".into()];
+    jobs.create_card(&c).unwrap();
+    let id = jobs.delegate("W-2", "codex", None).unwrap().id;
+    let done = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
+    assert!(!log_text(dir.path()).contains("\"widened\""));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_that_is_not_about_a_missing_file_is_not_widened() {
+    let config = format!("[brain]\nsparse_max_files = 2\n{NEEDS_DOCS}");
+    let (dir, jobs) = project(&config, vec![writer("codex")]);
+    add_files(dir.path());
+    let mut c = card("W-3", "git hash-object src/a.txt out.txt");
+    c.files_in_scope = vec!["src/a.txt".into()];
+    jobs.create_card(&c).unwrap();
+    let id = jobs.delegate("W-3", "codex", None).unwrap().id;
+    // Both files exist (out.txt is the worker's), so this passes with no widening.
+    let done = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
+    assert!(!log_text(dir.path()).contains("\"widened\""));
+}
