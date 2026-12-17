@@ -45,6 +45,18 @@ pub struct DelegateArgs {
     pub retry_of: Option<String>,
 }
 
+/// Arguments for `write_tests`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TestsArgs {
+    /// Id of a saved card that lists `frozen_tests`.
+    pub card_id: String,
+    /// Worker to use, such as `codex`.
+    pub cli: String,
+    /// Model; the worker's default when absent.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
 /// Arguments for `review`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ReviewArgs {
@@ -159,6 +171,17 @@ impl HubServer {
         };
         reply(
             started.map(
+                |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
+            ),
+        )
+    }
+
+    #[tool(
+        description = "Ask a worker to write a card's tests, at the card's frozen_tests paths, before any code exists. Returns a job_id. Merge the tests with job_apply, then delegate the card itself; the coder can't change those tests."
+    )]
+    async fn write_tests(&self, Parameters(a): Parameters<TestsArgs>) -> Reply {
+        reply(
+            self.jobs.write_tests(&a.card_id, &a.cli, a.model).map(
                 |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
             ),
         )

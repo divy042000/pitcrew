@@ -210,6 +210,14 @@ expression: shapes
           },
           "type": "array"
         },
+        "frozen_tests": {
+          "default": [],
+          "description": "Where the card's tests go. QA writes them before the code, and the coder\ncan't change them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "goal": {
           "description": "What the worker must achieve.",
           "type": "string"
@@ -517,5 +525,34 @@ expression: shapes
       "type": "object"
     },
     "name": "review"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "card_id": {
+          "description": "Id of a saved card that lists `frozen_tests`.",
+          "type": "string"
+        },
+        "cli": {
+          "description": "Worker to use, such as `codex`.",
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model; the worker's default when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "card_id",
+        "cli"
+      ],
+      "type": "object"
+    },
+    "name": "write_tests"
   }
 ]

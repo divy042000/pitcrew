@@ -15,6 +15,7 @@ says why.
 | `job_diff` | `job_id`, optional `path` and `page` | the unified diff, one page at a time |
 | `job_cancel` | `job_id` | confirmation |
 | `job_list` | optional `card_id` and `status` | matching jobs |
+| `write_tests` | `card_id`, `cli`, optional `model` | a `job_id`, at once; the worker writes only the card's `frozen_tests` files, before any code exists |
 | `review` | `job_id`, `cli`, optional `model` | a `review_job_id`, at once; the verdict is added to the reviewed job's `job_result` |
 | `job_apply` | `job_id` | merges a successful job; conflicts change nothing |
 

@@ -139,6 +139,10 @@ pub struct TaskCard {
     /// The epic this card belongs to, if any.
     #[serde(default)]
     pub epic: Option<String>,
+    /// Where the card's tests go. QA writes them before the code, and the coder
+    /// can't change them.
+    #[serde(default)]
+    pub frozen_tests: Vec<String>,
 }
 
 /// Why a card was rejected.
@@ -163,6 +167,14 @@ pub enum CardError {
     /// The card lists itself as a dependency.
     #[error("card `{0}` depends on itself")]
     SelfDependency(String),
+    /// A test path points outside the project.
+    #[error("card `{id}`: frozen test path `{path}` must be a relative path inside the project")]
+    BadTestPath {
+        /// Card id.
+        id: String,
+        /// The path.
+        path: String,
+    },
     /// The epic can't be used as a file name.
     #[error(
         "epic `{0}` is invalid: use 1-{MAX_ID_LEN} ASCII letters, digits, `-` or `_`, starting with a letter or digit"
@@ -203,6 +215,19 @@ impl TaskCard {
         if self.depends_on.contains(&self.id) {
             return Err(CardError::SelfDependency(self.id.clone()));
         }
+        let inside = |p: &str| {
+            let path = std::path::Path::new(p);
+            !p.trim().is_empty()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+        };
+        if let Some(path) = self.frozen_tests.iter().find(|p| !inside(p)) {
+            return Err(CardError::BadTestPath {
+                id: self.id.clone(),
+                path: path.clone(),
+            });
+        }
         if let Some(epic) = self.epic.as_ref().filter(|e| !is_valid_id(e)) {
             return Err(CardError::BadEpic(epic.clone()));
         }
@@ -233,6 +258,7 @@ mod tests {
             do_not_change: vec![],
             kind: CardKind::default(),
             epic: None,
+            frozen_tests: vec![],
         }
     }
 
@@ -287,6 +313,21 @@ mod tests {
         c.epic = Some("../up".into());
         assert!(matches!(c.validate(), Err(CardError::BadEpic(_))));
         c.epic = Some("orders-api".into());
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn frozen_test_paths_must_stay_inside_the_project() {
+        for bad in ["../x.rs", "/etc/x", "", "a/../../b"] {
+            let mut c = card();
+            c.frozen_tests = vec![bad.into()];
+            assert!(
+                matches!(c.validate(), Err(CardError::BadTestPath { .. })),
+                "{bad:?}"
+            );
+        }
+        let mut c = card();
+        c.frozen_tests = vec!["tests/orders.rs".into(), "tests/data".into()];
         assert!(c.validate().is_ok());
     }
 

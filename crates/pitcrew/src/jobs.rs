@@ -319,7 +319,7 @@ impl JobManager {
         let target = self.store.get(job_id)?;
         // An approved change may still get a second opinion before it is merged.
         let open = matches!(target.status, JobStatus::Succeeded | JobStatus::Approved);
-        if target.purpose != Purpose::Build || !open {
+        if target.purpose == Purpose::Review || !open {
             return Err(JobError::State(
                 "only a finished, successful job can be reviewed".into(),
             ));
@@ -453,7 +453,23 @@ impl JobManager {
         cli: &str,
         model: Option<String>,
     ) -> Result<Job, JobError> {
-        self.delegate_with(card_id, cli, model, None)
+        self.delegate_with(card_id, cli, model, None, Purpose::Build)
+    }
+
+    /// Asks `cli` to write the card's tests at `frozen_tests`, before any code
+    /// exists. The tests are expected to fail until the feature is built.
+    pub fn write_tests(
+        self: &Arc<Self>,
+        card_id: &str,
+        cli: &str,
+        model: Option<String>,
+    ) -> Result<Job, JobError> {
+        if self.card(card_id)?.frozen_tests.is_empty() {
+            return Err(JobError::Card(format!(
+                "card `{card_id}` has no `frozen_tests`; add the paths its tests go in first"
+            )));
+        }
+        self.delegate_with(card_id, cli, model, None, Purpose::Tests)
     }
 
     /// Tries a card again after an attempt that was rejected or failed, and tells
@@ -474,7 +490,7 @@ impl JobManager {
             )));
         }
         let feedback = self.feedback_for(&job);
-        self.delegate_with(&job.card_id, cli, model, Some(feedback))
+        self.delegate_with(&job.card_id, cli, model, Some(feedback), Purpose::Build)
     }
 
     /// What went wrong with a job, in words a worker can act on.
@@ -508,6 +524,7 @@ impl JobManager {
         cli: &str,
         model: Option<String>,
         feedback: Option<String>,
+        purpose: Purpose,
     ) -> Result<Job, JobError> {
         let card = self.card(card_id)?;
         // Checked again because the card file may have been edited by hand.
@@ -539,13 +556,15 @@ impl JobManager {
                 busy.id
             )));
         }
-        let builds = earlier.iter().filter(|j| j.purpose == Purpose::Build);
-        let attempt = u32::try_from(builds.count())
+        // Every job that gets its own worktree needs its own number.
+        let working = earlier.iter().filter(|j| j.purpose != Purpose::Review);
+        let attempt = u32::try_from(working.count())
             .unwrap_or(u32::MAX)
             .saturating_add(1);
         let mut job = Job::new(card.id.clone(), cli, attempt);
         job.model = model;
         job.feedback = feedback;
+        job.purpose = purpose;
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
 
@@ -935,15 +954,22 @@ impl JobManager {
             .map(|c| c.path.as_str())
             .filter(|path| card.do_not_change.iter().any(|e| is_within(path, e)))
             .collect();
-        let forbidden = (!touched.is_empty()).then(|| {
-            format!(
-                "changed files the card says not to change: {}",
-                touched.join(", ")
-            )
-        });
+        let tests = job.purpose == Purpose::Tests;
+        let forbidden = if tests {
+            tests_problem(card, &changes)
+        } else {
+            (!touched.is_empty()).then(|| {
+                format!(
+                    "changed files the card says not to change: {}",
+                    touched.join(", ")
+                )
+            })
+        };
         let (rated, reasons) = classify(&changes, &self.config.charter.protected);
         let rated = rated.max(card.risk);
-        let results = self.accept(card, &worktree.path, cancelled.clone()).await?;
+        let results = self
+            .accept(card, &worktree.path, tests, cancelled.clone())
+            .await?;
         for result in &results {
             self.note(
                 job,
@@ -987,12 +1013,15 @@ impl JobManager {
         &self,
         card: &TaskCard,
         worktree: &Path,
+        tests_only: bool,
         cancelled: watch::Receiver<bool>,
     ) -> Result<Vec<CommandResult>, JobError> {
         let mut results = Vec::new();
         // These come from the user's own configuration, so need no allowing.
+        // Tests written before the code can't pass a linter's or the card's checks yet.
         let project = [&self.config.verify.fmt, &self.config.verify.lint];
-        for command in project.into_iter().flatten() {
+        let wanted = if tests_only { 1 } else { 2 };
+        for command in project.into_iter().take(wanted).flatten() {
             let result = match verify::words(command) {
                 Ok(words) => run_command(command, words, worktree, cancelled.clone()).await?,
                 Err(e) => CommandResult::refused(command, e.to_string()),
@@ -1002,6 +1031,9 @@ impl JobManager {
             if !passed {
                 return Ok(results);
             }
+        }
+        if tests_only {
+            return Ok(results);
         }
         let asked = card.acceptance.commands.iter();
         for command in asked.filter(|c| !c.trim().is_empty()) {
@@ -1021,7 +1053,11 @@ impl JobManager {
 
     /// The first prompt of a build job: the card, and why an earlier attempt failed.
     fn build_prompt(&self, job: &Job, card: &TaskCard) -> String {
-        let mut prompt = self.prompt(card);
+        let mut prompt = if job.purpose == Purpose::Tests {
+            self.tests_prompt(card)
+        } else {
+            self.prompt(card)
+        };
         if let Some(feedback) = &job.feedback {
             let _ = write!(
                 prompt,
@@ -1030,6 +1066,21 @@ impl JobManager {
             );
         }
         prompt
+    }
+
+    /// What QA is given: the card, and the instruction to write only its tests.
+    fn tests_prompt(&self, card: &TaskCard) -> String {
+        format!(
+            "{}\nWrite the tests for this task, and nothing else. Put them at exactly these \
+             paths:\n{}\nDo not write the implementation. The tests are expected to fail until \
+             the feature exists. Do not commit; pitcrew commits your changes. End with a summary \
+             of at most 10 lines.\n",
+            self.brief(card),
+            card.frozen_tests.iter().fold(String::new(), |mut out, p| {
+                let _ = writeln!(out, "- {p}");
+                out
+            })
+        )
     }
 
     /// What a reviewer is given: the card and a diff, and how to answer.
@@ -1306,9 +1357,9 @@ impl JobManager {
     /// Calling this is the approval. A high-risk change needs the founder.
     pub async fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
         let job = self.store.get(id)?;
-        if job.purpose != Purpose::Build {
+        if job.purpose == Purpose::Review {
             return Err(JobError::State(
-                "only a job that built the card's change can be applied".into(),
+                "a review has no change to apply; apply the job it reviewed".into(),
             ));
         }
         let founder = approver == Approver::Founder;
@@ -1351,6 +1402,26 @@ impl JobManager {
         self.repo.remove(&wt)?;
         Ok(())
     }
+}
+
+/// Why a tests job's change is not acceptable, if it isn't: it may write only
+/// the card's test files, and must write at least one.
+fn tests_problem(card: &TaskCard, changes: &[Change]) -> Option<String> {
+    let outside: Vec<&str> = changes
+        .iter()
+        .map(|c| c.path.as_str())
+        .filter(|path| !card.frozen_tests.iter().any(|e| is_within(path, e)))
+        .collect();
+    if !outside.is_empty() {
+        return Some(format!(
+            "tests jobs may only write their test files ({}); changed: {}",
+            card.frozen_tests.join(", "),
+            outside.join(", ")
+        ));
+    }
+    changes
+        .is_empty()
+        .then(|| "no test file was written".to_string())
 }
 
 /// Shortens text, saying that it did.

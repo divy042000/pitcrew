@@ -9,7 +9,7 @@ use pitcrew_core::{Job, JobStatus, Purpose};
 #[must_use]
 pub fn waiting(jobs: &[Job]) -> Vec<&Job> {
     jobs.iter()
-        .filter(|j| j.purpose == Purpose::Build)
+        .filter(|j| j.purpose != Purpose::Review)
         .filter(|j| matches!(j.status, JobStatus::Succeeded | JobStatus::Approved))
         .collect()
 }

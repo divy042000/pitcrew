@@ -64,6 +64,14 @@ expression: "schemars::schema_for!(TaskCard)"
         "type": "string"
       }
     },
+    "frozen_tests": {
+      "description": "Where the card's tests go. QA writes them before the code, and the coder\ncan't change them.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
     "goal": {
       "description": "What the worker must achieve.",
       "type": "string"
