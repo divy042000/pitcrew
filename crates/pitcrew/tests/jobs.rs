@@ -376,3 +376,24 @@ async fn no_job_starts_while_pitcrew_is_paused() {
     fs::remove_file(flag).unwrap();
     until(&jobs, id, JobStatus::Succeeded).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_and_summary_follow_the_work() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    jobs.create_card(&card("B-1", CHECK)).unwrap();
+    let id = jobs.delegate("B-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+    let board = dir.path().join(".pitcrew/brain/board.json");
+    let text = fs::read_to_string(&board).unwrap();
+    assert!(text.contains("\"card_id\": \"B-1\""), "{text}");
+    assert!(text.contains("\"status\": \"succeeded\""), "{text}");
+    assert!(!dir.path().join(".pitcrew/brain/summaries/B-1.md").exists());
+
+    jobs.apply(id, Approver::Hub).await.unwrap();
+    let text = fs::read_to_string(&board).unwrap();
+    assert!(text.contains("\"status\": \"merged\""), "{text}");
+    let summary = fs::read_to_string(dir.path().join(".pitcrew/brain/summaries/B-1.md")).unwrap();
+    assert!(summary.contains("Add a file"), "{summary}");
+    assert!(summary.contains("- out.txt"), "{summary}");
+    assert!(summary.contains("I created out.txt"), "{summary}");
+}

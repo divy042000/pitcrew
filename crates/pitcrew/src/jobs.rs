@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use pitcrew_brain::{BoardEntry, write_board, write_summary};
 use pitcrew_core::ledger::escalation_rate;
 use pitcrew_core::org::{RoleKind, assign, entry_levels};
 use pitcrew_core::review::parse_verdict;
@@ -785,9 +786,55 @@ impl JobManager {
     }
 
     fn note(&self, job: &Job, kind: &str, data: Value) -> Result<(), JobError> {
-        Ok(self
-            .log
-            .append(&Record::new(kind, data).for_job(job.id, job.card_id.clone()))?)
+        self.log
+            .append(&Record::new(kind, data).for_job(job.id, job.card_id.clone()))?;
+        if kind == "status" {
+            self.refresh_board();
+        }
+        Ok(())
+    }
+
+    /// Rewrites the work board from the jobs as they stand: the latest job on each
+    /// card. The board is a convenience for the workers; a failure to write it
+    /// never matters to the job.
+    fn refresh_board(&self) {
+        let Ok(jobs) = self.store.list(&JobFilter::default()) else {
+            return;
+        };
+        let mut latest: BTreeMap<&str, &Job> = BTreeMap::new();
+        for job in jobs.iter().filter(|j| j.purpose != Purpose::Review) {
+            latest.insert(&job.card_id, job);
+        }
+        let entries: Vec<BoardEntry> = latest
+            .values()
+            .map(|job| BoardEntry {
+                card_id: job.card_id.clone(),
+                title: self.card(&job.card_id).map(|c| c.title).unwrap_or_default(),
+                cli: job.cli.clone(),
+                status: job.status.as_str().to_string(),
+                job_id: job.id.to_string(),
+            })
+            .collect();
+        let _ = write_board(&self.brain(), &entries);
+    }
+
+    /// Saves what a merged job did, for the cards that depend on it.
+    fn summarise(&self, job: &Job, files: &[String]) {
+        let title = self.card(&job.card_id).map(|c| c.title).unwrap_or_default();
+        let mut text = format!(
+            "# {} ({})\n\nDone by `{}` on attempt {}.\n",
+            title, job.card_id, job.cli, job.attempt
+        );
+        if !files.is_empty() {
+            text.push_str("\nFiles changed:\n");
+            for file in files {
+                let _ = writeln!(text, "- {file}");
+            }
+        }
+        if let Some(summary) = &job.summary {
+            let _ = write!(text, "\nWhat the worker said:\n\n{summary}\n");
+        }
+        let _ = write_summary(&self.brain(), &job.card_id, &text);
     }
 
     /// Ends a job after an error inside pitcrew itself.
@@ -1608,6 +1655,11 @@ impl JobManager {
             .worktree_of(&job)
             .ok_or_else(|| JobError::State("this job's worktree is gone".into()))?;
         let message = format!("pitcrew: apply {} by {}", job.card_id, job.cli);
+        let files: Vec<String> = self
+            .repo
+            .changes(&wt)
+            .map(|changes| changes.into_iter().map(|(path, _)| path).collect())
+            .unwrap_or_default();
         let approve = |job: &Job| {
             if matches!(job.status, JobStatus::Succeeded | JobStatus::Rejected) {
                 self.store.update(id, |j| j.status = JobStatus::Approved)?;
@@ -1630,6 +1682,7 @@ impl JobManager {
             self.repo.apply(&wt, &message)?;
         }
         self.finish(id, |j| j.status = JobStatus::Merged)?;
+        self.summarise(&job, &files);
         self.repo.remove(&wt)?;
         Ok(())
     }

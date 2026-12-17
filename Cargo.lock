@@ -817,6 +817,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "insta",
+ "pitcrew-brain",
  "pitcrew-core",
  "pitcrew-git",
  "pitcrew-runners",
@@ -836,6 +837,11 @@ dependencies = [
 [[package]]
 name = "pitcrew-brain"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "pitcrew-core"

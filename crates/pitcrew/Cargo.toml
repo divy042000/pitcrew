@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+pitcrew-brain = { workspace = true }
 pitcrew-core = { workspace = true }
 pitcrew-git = { workspace = true }
 pitcrew-runners = { workspace = true }
