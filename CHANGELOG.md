@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- The dashboard draws a build map: epics as columns, cards coloured by status, lines for dependencies.
 - The dashboard can edit the organisation chart (`POST /api/org`), keeping the rest of `pitcrew.toml` and its comments.
 - The dashboard can merge or reject a waiting change and pause new jobs (token header, JSON and origin checks on every POST).
 - `[scheduler] per_epic`: independent epics run side by side, none taking more than its share.

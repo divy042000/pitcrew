@@ -262,16 +262,63 @@ async fn state(State(project): State<Arc<Project>>) -> Response {
     }
 }
 
+/// Every saved card with where it stands: the status of its latest build job,
+/// else `queued` if the scheduler holds it, else `new`.
+fn cards(
+    folder: &std::path::Path,
+    jobs: &[pitcrew_core::Job],
+    queued: &[(String, String)],
+) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut cards: Vec<pitcrew_core::TaskCard> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| serde_json::from_str(&text).ok())
+        .collect();
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+    cards
+        .iter()
+        .map(|c| {
+            // Ids sort by creation time, so the last job is the latest.
+            let latest = jobs
+                .iter()
+                .filter(|j| j.card_id == c.id && j.purpose == pitcrew_core::Purpose::Build)
+                .max_by_key(|j| j.id);
+            let status = latest.map_or_else(
+                || {
+                    if queued.iter().any(|(id, _)| *id == c.id) {
+                        "queued"
+                    } else {
+                        "new"
+                    }
+                },
+                |j| JobStatus::as_str(j.status),
+            );
+            json!({
+                "id": c.id, "title": c.title, "epic": c.epic,
+                "depends_on": c.depends_on, "status": status,
+            })
+        })
+        .collect()
+}
+
 /// Everything the page shows, read fresh.
 fn read(repo: &Repo) -> anyhow::Result<Value> {
     let home = repo.root().join(".pitcrew");
     let db = home.join("pitcrew.db");
-    let (jobs, ledger) = if db.exists() {
+    let (jobs, ledger, queued) = if db.exists() {
         let store = Store::open(&db)?;
-        (store.list(&JobFilter::default())?, store.ledger()?)
+        (
+            store.list(&JobFilter::default())?,
+            store.ledger()?,
+            store.queued()?,
+        )
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
+    let cards = cards(&home.join("brain/cards"), &jobs, &queued);
     let waiting: Vec<Ulid> = inbox::waiting(&jobs).iter().map(|j| j.id).collect();
     let jobs: Vec<Value> = jobs
         .iter()
@@ -292,6 +339,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
         "jobs": jobs,
+        "cards": cards,
         "stats": summarize(&ledger),
         "org": config.org,
     }))

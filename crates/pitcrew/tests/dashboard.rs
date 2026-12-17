@@ -244,3 +244,30 @@ async fn the_org_can_be_edited_and_a_bad_edit_changes_nothing() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_lists_cards_with_their_dependencies_and_where_they_stand() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    let mut a = card("M-1", "git cat-file -e HEAD:out.txt");
+    a.epic = Some("orders".into());
+    let mut b = card("M-2", "git cat-file -e HEAD:out.txt");
+    b.epic = Some("orders".into());
+    b.depends_on = vec!["M-1".into()];
+    jobs.create_card(&a).unwrap();
+    jobs.create_card(&b).unwrap();
+    let id = jobs.delegate("M-1", "codex", None).unwrap().id;
+    jobs.wait(id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
+
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK);
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let cards = state["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0]["id"], "M-1");
+    assert_eq!(cards[0]["status"], "succeeded");
+    assert_eq!(cards[0]["epic"], "orders");
+    assert_eq!(cards[1]["depends_on"], serde_json::json!(["M-1"]));
+    assert_eq!(cards[1]["status"], "new");
+}
