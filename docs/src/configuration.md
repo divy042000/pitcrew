@@ -153,3 +153,14 @@ card names: the project conventions, the card's own references, its interfaces, 
 cards it depends on, and the best search hits for its title and goal, always in that order so a
 CLI's prompt cache can reuse the start. Whatever doesn't fit in `budget_tokens` is named at the end,
 so the worker knows what exists.
+
+## One set of conventions for every CLI
+
+Write your project's conventions once in `.pitcrew/brain/conventions.md`, then run
+`pitcrew sync-instructions`. It puts them between `<!-- pitcrew:start -->` and
+`<!-- pitcrew:end -->` in `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, adds the block to the end of a
+file that doesn't have one yet, and never touches text outside the markers. A file that doesn't
+exist is skipped unless you pass `--create`.
+
+`GEMINI.md` is the file the Gemini CLI reads; the name Antigravity reads has not been confirmed,
+so check it before relying on this for that CLI.

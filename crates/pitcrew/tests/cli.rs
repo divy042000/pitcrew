@@ -290,3 +290,43 @@ fn only_a_merged_job_can_be_flagged() {
     assert!(!out.status.success());
     assert!(text(&out).contains("only a merged job"), "{}", text(&out));
 }
+
+#[test]
+fn conventions_are_written_into_the_instruction_files() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let missing = run(dir.path(), &["sync-instructions"]);
+    assert!(!missing.status.success());
+    assert!(text(&missing).contains("write"), "{}", text(&missing));
+
+    fs::write(
+        dir.path().join(".pitcrew/brain/conventions.md"),
+        "Use snake_case.\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("CLAUDE.md"), "# My own notes\nkeep this\n").unwrap();
+    let first = text(&run(dir.path(), &["sync-instructions"]));
+    assert!(first.contains("updated CLAUDE.md"), "{first}");
+    assert!(first.contains("skipped AGENTS.md"), "{first}");
+    assert!(!dir.path().join("AGENTS.md").exists());
+    let claude = fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap();
+    assert!(
+        claude.starts_with("# My own notes\nkeep this\n"),
+        "{claude}"
+    );
+    assert!(claude.contains("Use snake_case."), "{claude}");
+
+    let again = text(&run(dir.path(), &["sync-instructions"]));
+    assert!(again.contains("unchanged CLAUDE.md"), "{again}");
+
+    let created = text(&run(dir.path(), &["sync-instructions", "--create"]));
+    assert!(
+        created.contains("updated AGENTS.md") && created.contains("updated GEMINI.md"),
+        "{created}"
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("GEMINI.md"))
+            .unwrap()
+            .contains("Use snake_case.")
+    );
+}

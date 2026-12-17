@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
+use pitcrew_brain::instructions::replace_block;
 use pitcrew_core::config::BUILT_IN_CLIS;
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::trust::trust;
@@ -597,6 +598,41 @@ pub fn gc(dir: &Path, days: u64, out: &mut impl Write) -> Result<()> {
         writeln!(out, "removed {}", path.display())?;
     }
     writeln!(out, "{} worktree(s) removed", removed.len())?;
+    Ok(())
+}
+
+/// The instruction files each CLI reads at the root of a project.
+const INSTRUCTION_FILES: [&str; 3] = ["CLAUDE.md", "AGENTS.md", "GEMINI.md"];
+
+/// Writes `.pitcrew/brain/conventions.md` into the pitcrew block of each CLI's
+/// instruction file, leaving everything outside the block alone. Files that
+/// don't exist are only created with `create`.
+pub fn sync_instructions(dir: &Path, create: bool, out: &mut impl Write) -> Result<()> {
+    let repo = Repo::discover(dir)?;
+    let source = repo.root().join(".pitcrew/brain/conventions.md");
+    let conventions = fs::read_to_string(&source)
+        .with_context(|| format!("no conventions to share: write {} first", source.display()))?;
+    for name in INSTRUCTION_FILES {
+        let path = repo.root().join(name);
+        let existing = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !create {
+                    writeln!(out, "skipped {name}: it doesn't exist (use --create)")?;
+                    continue;
+                }
+                String::new()
+            }
+            Err(e) => return Err(e).with_context(|| format!("reading {name}")),
+        };
+        let updated = replace_block(&existing, &conventions).with_context(|| name.to_string())?;
+        if updated == existing && path.exists() {
+            writeln!(out, "unchanged {name}")?;
+        } else {
+            fs::write(&path, updated)?;
+            writeln!(out, "updated {name}")?;
+        }
+    }
     Ok(())
 }
 

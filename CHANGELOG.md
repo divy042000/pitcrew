@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- `pitcrew sync-instructions` writes the shared conventions into CLAUDE.md, AGENTS.md and GEMINI.md between markers.
 - Worker tools (`pitcrew mcp --role worker`): `brain_read`, `brain_search` and `note_write`, and nothing else.
 - Context bundles (`[brain] bundle = true`, off by default): the smallest useful context per card within a token budget.
 - `pitcrew-brain` searches the brain and the repository outline with BM25 ranking, including camelCase and snake_case matches.

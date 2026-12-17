@@ -75,6 +75,12 @@ enum Command {
         #[arg(long)]
         job: Option<String>,
     },
+    /// Write the shared conventions into CLAUDE.md, AGENTS.md and GEMINI.md.
+    SyncInstructions {
+        /// Create instruction files that don't exist yet.
+        #[arg(long)]
+        create: bool,
+    },
     /// Approve what agents may do on their own.
     Charter {
         #[command(subcommand)]
@@ -162,6 +168,9 @@ async fn main() -> anyhow::Result<()> {
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
         Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
+        Command::SyncInstructions { create } => {
+            commands::sync_instructions(&dir, create, &mut out)?;
+        }
         Command::Charter { action } => match action {
             CharterAction::Approve => commands::charter_approve(&dir, &mut out)?,
             CharterAction::Status => commands::charter_status(&dir, &mut out)?,
