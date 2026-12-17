@@ -182,3 +182,27 @@ fn the_approval_stays_out_of_git() {
     let ignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
     assert!(ignore.lines().any(|l| l == ".pitcrew/charter.approved"));
 }
+
+#[test]
+fn a_paused_epic_shows_in_the_digest_until_unpaused() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    for at in 1..=3 {
+        pitcrew::breaker::strike(dir.path(), "orders", "x", at).unwrap();
+    }
+    let digest = text(&run(dir.path(), &["digest", "--hours", "100000"]));
+    assert!(
+        digest.starts_with("paused after repeated failures: orders"),
+        "{digest}"
+    );
+
+    let unpaused = run(dir.path(), &["unpause", "orders"]);
+    assert!(
+        text(&unpaused).contains("can start work again"),
+        "{}",
+        text(&unpaused)
+    );
+    let digest = text(&run(dir.path(), &["digest"]));
+    assert!(!digest.contains("paused after"), "{digest}");
+    assert!(text(&run(dir.path(), &["unpause", "orders"])).contains("wasn't paused"));
+}

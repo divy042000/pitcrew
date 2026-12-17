@@ -46,6 +46,11 @@ enum Command {
     Pause,
     /// Let jobs start again.
     Resume,
+    /// Let an epic that failed too often start work again.
+    Unpause {
+        /// The epic, or the card, that was paused.
+        epic: String,
+    },
     /// Show the project on a local web page.
     Dashboard {
         /// Port on 127.0.0.1; 0 picks a free one.
@@ -135,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
             writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
             dashboard.serve().await?;
         }
+        Command::Unpause { epic } => commands::unpause(&dir, &epic, &mut out)?,
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,

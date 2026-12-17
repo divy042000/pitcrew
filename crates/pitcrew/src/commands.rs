@@ -18,6 +18,7 @@ use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
+use crate::breaker;
 use crate::charter;
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
@@ -421,7 +422,27 @@ pub async fn apply(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
 pub fn digest(dir: &Path, hours: u64, out: &mut impl Write) -> Result<()> {
     let now = now_ms();
     let since = now.saturating_sub(hours.saturating_mul(3_600_000));
+    let root = Repo::discover(dir)?;
+    let paused = breaker::paused(root.root())?;
+    if !paused.is_empty() {
+        writeln!(
+            out,
+            "paused after repeated failures: {} (look, then `pitcrew unpause <name>`)",
+            paused.join(", ")
+        )?;
+    }
     write!(out, "{}", inbox::digest(&all_jobs(dir)?, since, now))?;
+    Ok(())
+}
+
+/// Lets an epic that was paused for failing too often start work again.
+pub fn unpause(dir: &Path, epic: &str, out: &mut impl Write) -> Result<()> {
+    let repo = Repo::discover(dir)?;
+    if breaker::unpause(repo.root(), epic)? {
+        writeln!(out, "`{epic}` can start work again")?;
+    } else {
+        writeln!(out, "`{epic}` wasn't paused")?;
+    }
     Ok(())
 }
 

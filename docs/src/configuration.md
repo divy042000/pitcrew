@@ -120,3 +120,11 @@ An `L2` kind merges by itself only when all of these hold:
 
 Each automatic merge is written to the log as `auto_merge`; one that was held back as
 `auto_merge_skipped`, with the reason.
+
+## Circuit breakers
+
+When three things go wrong in one epic within a day (a job fails its checks, a reviewer rejects a
+change, or the full-suite merge gate refuses one), pitcrew pauses the epic: `delegate` refuses its
+cards and `pitcrew digest` lists it first. Look at what went wrong, then run
+`pitcrew unpause <epic>`, which also forgets the failures counted so far. Cards that belong to no
+epic have no breaker; the engineer ladder stops them instead.

@@ -2,6 +2,7 @@
 //!
 //! This crate does no I/O.
 
+pub mod breaker;
 pub mod card;
 pub mod config;
 pub mod event;

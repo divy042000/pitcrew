@@ -442,6 +442,9 @@ impl JobManager {
             j.usage = outcome.usage;
             j.summary = Some(clip(&text, SUMMARY_CHARS));
         })?;
+        if !approve {
+            self.strike(&card, "a reviewer rejected a change");
+        }
         let reviewed = self.store.update(target, |t| {
             t.reviews.push(review.clone());
             // A job already merged, cancelled or decided keeps its status.
@@ -650,6 +653,14 @@ impl JobManager {
         let card = self.card(card_id)?;
         // Checked again because the card file may have been edited by hand.
         self.allowed(&card)?;
+        if let Some(area) = &card.epic
+            && crate::breaker::is_paused(self.repo.root(), area).unwrap_or(false)
+        {
+            return Err(JobError::State(format!(
+                "epic `{area}` is paused after repeated failures; look at what went wrong, then \
+                 run `pitcrew unpause {area}`"
+            )));
+        }
         if self.config.charter.autonomy_of(card.kind) == Autonomy::L0 {
             return Err(JobError::Card(format!(
                 "cards of kind `{}` are proposals only (L0 in [charter.autonomy]); \
@@ -1155,8 +1166,25 @@ impl JobManager {
         })?;
         if status == JobStatus::Succeeded {
             self.auto_merge(job.id, card).await;
+        } else if status == JobStatus::Failed {
+            self.strike(card, "a job failed its checks");
         }
         Ok(())
+    }
+
+    /// Counts a failure against the card's epic, pausing the epic if that makes
+    /// three in a day. A card with no epic has only its own ladder: the engineer
+    /// levels, then "needs re-planning".
+    fn strike(&self, card: &TaskCard, why: &str) {
+        let Some(area) = card.epic.clone() else {
+            return;
+        };
+        let paused = crate::breaker::strike(self.repo.root(), &area, why, now_ms());
+        if paused.unwrap_or(false) {
+            let data = json!({"area": area, "why": why});
+            // A lost log line must not change what happened to the job.
+            let _ = self.log.append(&Record::new("breaker", data));
+        }
     }
 
     /// Merges a finished change by itself when the founder's approved charter
@@ -1590,7 +1618,12 @@ impl JobManager {
             self.note(&job, "founder_override", json!({"reviews": job.reviews}))?;
         }
         if let Some(full) = self.config.verify.full.clone() {
-            self.merge_if_green(&job, &wt, &full, &message).await?;
+            if let Err(e) = self.merge_if_green(&job, &wt, &full, &message).await {
+                if let (JobError::State(_), Ok(card)) = (&e, self.card(&job.card_id)) {
+                    self.strike(&card, "the merge gate refused a change");
+                }
+                return Err(e);
+            }
             approve(&job)?;
         } else {
             approve(&job)?;
