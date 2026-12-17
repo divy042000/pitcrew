@@ -18,8 +18,6 @@ use ulid::Ulid;
 use crate::inbox;
 use crate::jobs::{Approver, JobError, JobManager};
 
-/// Longest one `job_wait` call blocks, so that hubs don't time the call out.
-const MAX_WAIT_S: u64 = 50;
 /// Characters of diff returned per page.
 const DIFF_PAGE: usize = 20_000;
 
@@ -80,7 +78,7 @@ pub struct ReviewArgs {
 pub struct WaitArgs {
     /// The job id.
     pub job_id: String,
-    /// Seconds to wait for the job to end, at most 50.
+    /// Seconds to wait for the job to end, at most `[mcp] wait_s` (50 unless changed).
     #[serde(default)]
     pub timeout_s: Option<u64>,
 }
@@ -302,11 +300,13 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Wait until a job ends, pauses at a usage limit, or timeout_s passes (at most 50), and return its status. A paused job continues by itself; give it other work meanwhile."
+        description = "Wait until a job ends, pauses at a usage limit, or timeout_s passes (at most the configured wait, 50 seconds unless changed), and return its status. A paused job continues by itself; give it other work meanwhile."
     )]
     async fn job_wait(&self, Parameters(a): Parameters<WaitArgs>) -> Reply {
         self.jobs.hub_called();
-        let limit = Duration::from_secs(a.timeout_s.unwrap_or(MAX_WAIT_S).min(MAX_WAIT_S));
+        // Capped so that hubs don't time the call out; `[mcp] wait_s` sets the cap.
+        let cap = self.jobs.wait_cap_s();
+        let limit = Duration::from_secs(a.timeout_s.unwrap_or(cap).min(cap));
         let waited = match job_id(&a.job_id) {
             Ok(id) => self.jobs.wait(id, limit).await,
             Err(e) => Err(e),

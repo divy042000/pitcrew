@@ -244,3 +244,13 @@ Each merged card is also remembered in `.pitcrew/brain/recipes/<kind>.jsonl` (wh
 difficulty, with how many tokens, in which files). With `[brain] bundle = true`, once five cards of a
 kind have merged, a worker's bundle gains one line such as "Similar cards were done by codex:small
 touching src/api, tests."
+
+## How long `job_wait` blocks
+
+```toml
+[mcp]
+wait_s = 50   # 1 to 300
+```
+
+`job_wait` holds a call open at most this long, so a hub with a short tool timeout isn't cut off.
+See [Codex CLI](hub-codex.md) and [Antigravity CLI](hub-antigravity.md).

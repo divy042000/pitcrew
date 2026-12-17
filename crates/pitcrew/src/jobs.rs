@@ -937,6 +937,12 @@ impl JobManager {
         }
     }
 
+    /// The longest a `job_wait` call blocks, in seconds.
+    #[must_use]
+    pub fn wait_cap_s(&self) -> u64 {
+        self.config.mcp.wait_s
+    }
+
     /// Notes that the hub is in use, so background work waits.
     pub fn hub_called(&self) {
         self.hub_seen_ms.store(now_ms(), Ordering::Relaxed);

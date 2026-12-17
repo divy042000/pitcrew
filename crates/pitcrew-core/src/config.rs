@@ -209,6 +209,31 @@ impl Charter {
     }
 }
 
+/// Largest `[mcp] wait_s`: a hub that waits longer than this on one call is
+/// likely to time the call out.
+pub const MAX_WAIT_S: u64 = 300;
+
+/// How pitcrew answers the hub's tool calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpSettings {
+    /// Seconds `job_wait` blocks at most, 1 to 300. Keep it below the time your
+    /// hub allows a tool call to take.
+    #[serde(default = "default_wait_s")]
+    pub wait_s: u64,
+}
+
+fn default_wait_s() -> u64 {
+    50
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            wait_s: default_wait_s(),
+        }
+    }
+}
+
 /// How the scheduler shares workers between epics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Scheduler {
@@ -389,6 +414,9 @@ pub struct Config {
     /// How the scheduler shares workers.
     #[serde(default)]
     pub scheduler: Scheduler,
+    /// How pitcrew answers the hub's tool calls.
+    #[serde(default)]
+    pub mcp: McpSettings,
 
     /// Commands pitcrew may run.
     #[serde(default)]
@@ -422,6 +450,7 @@ impl Default for Config {
             usage: UsageSettings::default(),
             backlog: Backlog::default(),
             scheduler: Scheduler::default(),
+            mcp: McpSettings::default(),
             verify: Verify::default(),
             charter: Charter::default(),
             org: BTreeMap::new(),
@@ -530,6 +559,12 @@ impl Config {
             return invalid(format!(
                 "config_version {} is not supported; this pitcrew reads version {CONFIG_VERSION}",
                 self.config_version
+            ));
+        }
+        if !(1..=MAX_WAIT_S).contains(&self.mcp.wait_s) {
+            return invalid(format!(
+                "mcp.wait_s must be between 1 and {MAX_WAIT_S}, not {}",
+                self.mcp.wait_s
             ));
         }
         if !BUILT_IN_CLIS.contains(&self.hub.as_str()) {
@@ -690,6 +725,8 @@ mod tests {
     fn error_messages() {
         insta::assert_snapshot!(error("hub = \"vim\""));
         insta::assert_snapshot!(error("config_version = 9"));
+        insta::assert_snapshot!(error("[mcp]\nwait_s = 0"));
+        insta::assert_snapshot!(error("[mcp]\nwait_s = 400"));
         insta::assert_snapshot!(error("[permissions]\ndefault = \"full\""));
         insta::assert_snapshot!(error("[runners.codex]\nmax_parallel = 0"));
         insta::assert_snapshot!(error("[runners.mine]\nenabled = true"));

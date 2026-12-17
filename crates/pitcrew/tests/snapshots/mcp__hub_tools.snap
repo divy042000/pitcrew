@@ -846,7 +846,7 @@ expression: shapes
         },
         "timeout_s": {
           "default": null,
-          "description": "Seconds to wait for the job to end, at most 50.",
+          "description": "Seconds to wait for the job to end, at most `[mcp] wait_s` (50 unless changed).",
           "format": "uint64",
           "minimum": 0,
           "type": [

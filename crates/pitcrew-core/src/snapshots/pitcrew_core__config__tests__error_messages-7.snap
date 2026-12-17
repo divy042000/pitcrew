@@ -1,5 +1,5 @@
 ---
 source: crates/pitcrew-core/src/config.rs
-expression: "error(\"[verify]\\nallow = [\\\"cargo test && ls\\\"]\")"
+expression: "error(\"[runners.mine]\\nenabled = true\")"
 ---
-pitcrew.toml: verify.allow: `cargo test && ls` uses shell syntax; give one plain command, without pipes, `&&` or variables
+pitcrew.toml: runners.mine isn't built in, so it needs `command = [...]`
