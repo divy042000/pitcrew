@@ -2,6 +2,7 @@
 //! finished cards did, kept as plain files every CLI can read.
 
 pub mod map;
+pub mod search;
 
 use std::fs;
 use std::io;
