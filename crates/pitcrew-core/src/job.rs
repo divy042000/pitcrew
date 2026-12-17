@@ -146,6 +146,9 @@ pub struct Job {
     /// Answers from reviewers of this job's change.
     #[serde(default)]
     pub reviews: Vec<Review>,
+    /// Why an earlier attempt at the card wasn't accepted, told to this one.
+    #[serde(default)]
+    pub feedback: Option<String>,
 }
 
 impl Job {
@@ -176,6 +179,7 @@ impl Job {
             role: None,
             reviews_job: None,
             reviews: Vec::new(),
+            feedback: None,
         }
     }
 

@@ -453,6 +453,62 @@ impl JobManager {
         cli: &str,
         model: Option<String>,
     ) -> Result<Job, JobError> {
+        self.delegate_with(card_id, cli, model, None)
+    }
+
+    /// Tries a card again after an attempt that was rejected or failed, and tells
+    /// the worker what went wrong the first time.
+    pub fn redelegate(
+        self: &Arc<Self>,
+        earlier: Ulid,
+        cli: &str,
+        model: Option<String>,
+    ) -> Result<Job, JobError> {
+        let job = self.store.get(earlier)?;
+        if job.purpose != Purpose::Build
+            || !matches!(job.status, JobStatus::Rejected | JobStatus::Failed)
+        {
+            return Err(JobError::State(format!(
+                "only a rejected or failed job can be retried; this one is {}",
+                job.status.as_str()
+            )));
+        }
+        let feedback = self.feedback_for(&job);
+        self.delegate_with(&job.card_id, cli, model, Some(feedback))
+    }
+
+    /// What went wrong with a job, in words a worker can act on.
+    fn feedback_for(&self, job: &Job) -> String {
+        let mut lines = Vec::new();
+        for review in job.reviews.iter().filter(|r| !r.approve) {
+            lines.extend(
+                review
+                    .reasons
+                    .iter()
+                    .map(|r| format!("A reviewer said: {r}")),
+            );
+        }
+        let results = fs::read_to_string(self.results_path(job.id).unwrap_or_default())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Vec<CommandResult>>(&text).ok())
+            .unwrap_or_default();
+        for result in results.iter().filter(|r| r.exit != Some(0)) {
+            let tail = clip(&result.tail, 1_500);
+            lines.push(format!("`{}` failed:\n{tail}", result.cmd));
+        }
+        if lines.is_empty() {
+            lines.extend(job.summary.clone());
+        }
+        lines.join("\n")
+    }
+
+    fn delegate_with(
+        self: &Arc<Self>,
+        card_id: &str,
+        cli: &str,
+        model: Option<String>,
+        feedback: Option<String>,
+    ) -> Result<Job, JobError> {
         let card = self.card(card_id)?;
         // Checked again because the card file may have been edited by hand.
         self.allowed(&card)?;
@@ -489,6 +545,7 @@ impl JobManager {
             .saturating_add(1);
         let mut job = Job::new(card.id.clone(), cli, attempt);
         job.model = model;
+        job.feedback = feedback;
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
 
@@ -774,9 +831,9 @@ impl JobManager {
             self.review_prompt(card, &self.repo.diff(worktree, None)?)
         } else {
             match (job.pauses, &job.session_id) {
-                (0, _) => self.prompt(card),
+                (0, _) => self.build_prompt(job, card),
                 (_, Some(_)) => CONTINUE.to_string(),
-                (_, None) => format!("{}\n{CONTINUE}", self.prompt(card)),
+                (_, None) => format!("{}\n{CONTINUE}", self.build_prompt(job, card)),
             }
         };
         self.note(job, "prompt", self.redact(json!({"text": prompt})))?;
@@ -960,6 +1017,19 @@ impl JobManager {
     fn prompt(&self, card: &TaskCard) -> String {
         self.brief(card)
             + "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n"
+    }
+
+    /// The first prompt of a build job: the card, and why an earlier attempt failed.
+    fn build_prompt(&self, job: &Job, card: &TaskCard) -> String {
+        let mut prompt = self.prompt(card);
+        if let Some(feedback) = &job.feedback {
+            let _ = write!(
+                prompt,
+                "\nA previous attempt was not accepted:\n{}\nAvoid these problems this time.\n",
+                clip(feedback, SUMMARY_CHARS)
+            );
+        }
+        prompt
     }
 
     /// What a reviewer is given: the card and a diff, and how to answer.

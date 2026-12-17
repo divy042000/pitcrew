@@ -275,6 +275,14 @@ expression: shapes
             "string",
             "null"
           ]
+        },
+        "retry_of": {
+          "default": null,
+          "description": "A rejected or failed job on this card to retry; the worker is told why it\nwasn't accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

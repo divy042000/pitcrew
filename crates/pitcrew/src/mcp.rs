@@ -39,6 +39,10 @@ pub struct DelegateArgs {
     /// Model; the worker's default when absent.
     #[serde(default)]
     pub model: Option<String>,
+    /// A rejected or failed job on this card to retry; the worker is told why it
+    /// wasn't accepted.
+    #[serde(default)]
+    pub retry_of: Option<String>,
 }
 
 /// Arguments for `review`.
@@ -136,10 +140,25 @@ impl HubServer {
         )
     }
 
-    #[tool(description = "Give a saved card to a worker CLI. Returns at once with a job_id.")]
+    #[tool(
+        description = "Give a saved card to a worker CLI. Returns at once with a job_id. To retry after a rejected or failed attempt, pass that job as retry_of; the worker is told why it was not accepted."
+    )]
     async fn delegate(&self, Parameters(a): Parameters<DelegateArgs>) -> Reply {
+        let started = match &a.retry_of {
+            None => self.jobs.delegate(&a.card_id, &a.cli, a.model),
+            Some(earlier) => job_id(earlier).and_then(|id| {
+                let same_card = self.jobs.result(id)?.card_id == a.card_id;
+                if !same_card {
+                    return Err(JobError::State(format!(
+                        "job {earlier} is not about card `{}`",
+                        a.card_id
+                    )));
+                }
+                self.jobs.redelegate(id, &a.cli, a.model)
+            }),
+        };
         reply(
-            self.jobs.delegate(&a.card_id, &a.cli, a.model).map(
+            started.map(
                 |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
             ),
         )

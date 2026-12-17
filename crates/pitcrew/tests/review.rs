@@ -200,3 +200,61 @@ async fn a_later_rejection_blocks_a_change_an_earlier_review_approved() {
         "{refused}"
     );
 }
+
+fn prompts(fake: &FakeRunner) -> Vec<String> {
+    fake.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.prompt.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_is_told_what_the_reviewer_said() {
+    let verdict = r#"{"approve": false, "reasons": ["use the existing helper"]}"#;
+    let author = writer("codex");
+    let (_dir, jobs) = project("", vec![author.clone(), reviewer(verdict)]);
+    let id = finished(&jobs).await;
+    let review = jobs.review(id, "agy", None).unwrap();
+    jobs.wait(review.id, WAIT).await.unwrap();
+
+    let retry = jobs.redelegate(id, "codex", None).unwrap();
+    assert_eq!(retry.attempt, 2);
+    jobs.wait(retry.id, WAIT).await.unwrap();
+    let seen = prompts(&author);
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].contains("previous attempt"));
+    assert!(
+        seen[1].contains("A previous attempt was not accepted"),
+        "{}",
+        seen[1]
+    );
+    assert!(seen[1].contains("use the existing helper"), "{}", seen[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_a_failed_check_is_told_which_command_failed() {
+    let author = writer("codex");
+    let (_dir, jobs) = project("", vec![author.clone()]);
+    jobs.create_card(&card("F-1", "git cat-file -e HEAD:absent.txt"))
+        .unwrap();
+    let id = jobs.delegate("F-1", "codex", None).unwrap().id;
+    assert_eq!(jobs.wait(id, WAIT).await.unwrap().status, JobStatus::Failed);
+
+    let retry = jobs.redelegate(id, "codex", None).unwrap();
+    jobs.wait(retry.id, WAIT).await.unwrap();
+    let seen = prompts(&author);
+    assert!(seen[1].contains("absent.txt` failed"), "{}", seen[1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_rejected_or_failed_job_can_be_retried() {
+    let (_dir, jobs) = project("", vec![writer("codex")]);
+    let id = finished(&jobs).await;
+    let error = jobs.redelegate(id, "codex", None).unwrap_err();
+    assert!(
+        error.to_string().contains("only a rejected or failed"),
+        "{error}"
+    );
+}
