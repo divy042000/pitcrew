@@ -75,6 +75,19 @@ impl JobStatus {
     }
 }
 
+/// Why a job was started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Write the change the card asks for.
+    #[default]
+    Build,
+    /// Write the card's tests before the code.
+    Tests,
+    /// Review another job's change.
+    Review,
+}
+
 /// One attempt to run one card on one worker.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
@@ -118,6 +131,12 @@ pub struct Job {
     /// Why it was rated above low.
     #[serde(default)]
     pub risk_reasons: Vec<String>,
+    /// Why the job was started.
+    #[serde(default)]
+    pub purpose: Purpose,
+    /// The org-chart role it ran as, if it was given to a role.
+    #[serde(default)]
+    pub role: Option<String>,
 }
 
 impl Job {
@@ -144,6 +163,8 @@ impl Job {
             pauses: 0,
             risk: None,
             risk_reasons: Vec::new(),
+            purpose: Purpose::default(),
+            role: None,
         }
     }
 

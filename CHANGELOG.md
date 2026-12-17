@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- Cards have a `kind` and an `epic`; jobs record why they ran and as which role.
 - Claude Code plugin (`integrations/claude-code`) with `/pitcrew:plan` and `/pitcrew:review`, and a demo project in `examples/todo-api`.
 - External runners: any CLI wrapped in a script that speaks pitcrew's line protocol can be a worker (`runners.<name>.command`).
 - Runners know their vendor (`runners.<name>.vendor` for ones that are not built in).

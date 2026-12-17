@@ -28,6 +28,41 @@ expression: shapes
           },
           "type": "object"
         },
+        "CardKind": {
+          "description": "What sort of work a card is. Autonomy and routing can differ by kind.",
+          "oneOf": [
+            {
+              "const": "feature",
+              "description": "New behaviour.",
+              "type": "string"
+            },
+            {
+              "const": "fix",
+              "description": "A bug fix.",
+              "type": "string"
+            },
+            {
+              "const": "tests",
+              "description": "Tests only.",
+              "type": "string"
+            },
+            {
+              "const": "docs",
+              "description": "Documentation only.",
+              "type": "string"
+            },
+            {
+              "const": "refactor",
+              "description": "A change that keeps behaviour the same.",
+              "type": "string"
+            },
+            {
+              "const": "chore",
+              "description": "Upkeep, such as formatting or a version bump.",
+              "type": "string"
+            }
+          ]
+        },
         "Contract": {
           "description": "An interface fixed before coding, so that cards done side by side fit.",
           "properties": {
@@ -159,6 +194,14 @@ expression: shapes
           },
           "type": "array"
         },
+        "epic": {
+          "default": null,
+          "description": "The epic this card belongs to, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "files_in_scope": {
           "default": [],
           "description": "Files the worker is expected to change.",
@@ -174,6 +217,11 @@ expression: shapes
         "id": {
           "description": "Unique id: ASCII letters, digits, `-` and `_` only.",
           "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CardKind",
+          "default": "feature",
+          "description": "What sort of work this is."
         },
         "risk": {
           "$ref": "#/$defs/Risk",

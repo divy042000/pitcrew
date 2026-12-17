@@ -48,6 +48,14 @@ expression: "schemars::schema_for!(TaskCard)"
         "type": "string"
       }
     },
+    "epic": {
+      "description": "The epic this card belongs to, if any.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "files_in_scope": {
       "description": "Files the worker is expected to change.",
       "type": "array",
@@ -63,6 +71,11 @@ expression: "schemars::schema_for!(TaskCard)"
     "id": {
       "description": "Unique id: ASCII letters, digits, `-` and `_` only.",
       "type": "string"
+    },
+    "kind": {
+      "description": "What sort of work this is.",
+      "$ref": "#/$defs/CardKind",
+      "default": "feature"
     },
     "risk": {
       "description": "How much damage a wrong change could do.",
@@ -115,6 +128,41 @@ expression: "schemars::schema_for!(TaskCard)"
           }
         }
       }
+    },
+    "CardKind": {
+      "description": "What sort of work a card is. Autonomy and routing can differ by kind.",
+      "oneOf": [
+        {
+          "description": "New behaviour.",
+          "type": "string",
+          "const": "feature"
+        },
+        {
+          "description": "A bug fix.",
+          "type": "string",
+          "const": "fix"
+        },
+        {
+          "description": "Tests only.",
+          "type": "string",
+          "const": "tests"
+        },
+        {
+          "description": "Documentation only.",
+          "type": "string",
+          "const": "docs"
+        },
+        {
+          "description": "A change that keeps behaviour the same.",
+          "type": "string",
+          "const": "refactor"
+        },
+        {
+          "description": "Upkeep, such as formatting or a version bump.",
+          "type": "string",
+          "const": "chore"
+        }
+      ]
     },
     "Contract": {
       "description": "An interface fixed before coding, so that cards done side by side fit.",

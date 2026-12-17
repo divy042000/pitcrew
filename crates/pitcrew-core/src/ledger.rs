@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
-use crate::card::{Difficulty, Risk};
+use crate::card::{CardKind, Difficulty, Risk};
 use crate::event::{ErrorCode, Usage};
-use crate::job::JobStatus;
+use crate::job::{JobStatus, Purpose};
 
 /// What happened in one attempt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +42,15 @@ pub struct LedgerEntry {
     /// Times a usage limit paused it.
     #[serde(default)]
     pub pauses: u32,
+    /// The card's kind, if the card could be read.
+    #[serde(default)]
+    pub kind: Option<CardKind>,
+    /// The org-chart role it ran as.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Why the job was started.
+    #[serde(default)]
+    pub purpose: Purpose,
 }
 
 impl LedgerEntry {
@@ -180,6 +189,9 @@ mod tests {
             checked: true,
             ended_ms: 0,
             pauses: 0,
+            kind: None,
+            role: None,
+            purpose: Purpose::default(),
         }
     }
 

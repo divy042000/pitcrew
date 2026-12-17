@@ -19,7 +19,8 @@ Do not write the code yourself and do not hand anything to a worker yet.
    - `files_in_scope`: the files it is expected to change.
    - `acceptance.commands`: commands that pass only if the card is done, each starting with an
      allowed entry. `acceptance.criteria`: what a reviewer should check by eye.
-   - `difficulty`: `routine`, `standard` or `hard`.
+   - `difficulty`: `trivial`, `routine`, `hard` or `architectural`; `kind`: `feature`, `fix`,
+     `tests`, `docs`, `refactor` or `chore`; `epic`: a short id grouping related cards, if any.
    - `depends_on`: ids of cards that must be merged first.
    - `contracts`: any interface this card provides or relies on, so parallel cards agree.
    - `do_not_change`: files that other cards own.

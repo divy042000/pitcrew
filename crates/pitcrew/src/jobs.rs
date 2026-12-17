@@ -458,6 +458,9 @@ impl JobManager {
             checked: self.results_path(job.id).is_ok_and(|p| p.exists()),
             ended_ms: job.ended_ms.unwrap_or_else(now_ms),
             pauses: job.pauses,
+            kind: card.as_ref().map(|c| c.kind),
+            role: job.role.clone(),
+            purpose: job.purpose,
         };
         let written = self
             .store

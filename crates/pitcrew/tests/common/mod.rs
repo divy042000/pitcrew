@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pitcrew::jobs::JobManager;
-use pitcrew_core::{Acceptance, Config, Difficulty, Event, Risk, TaskCard};
+use pitcrew_core::{Acceptance, CardKind, Config, Difficulty, Event, Risk, TaskCard};
 use pitcrew_git::Repo;
 use pitcrew_runners::{FakeRunner, Runner};
 
@@ -74,6 +74,8 @@ pub fn card(id: &str, command: &str) -> TaskCard {
         target: None,
         contracts: vec![],
         do_not_change: vec![],
+        kind: CardKind::default(),
+        epic: None,
     }
 }
 
