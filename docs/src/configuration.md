@@ -212,3 +212,15 @@ has been quiet, the CLI's window resets soon (so pitcrew must already know when)
 after the reserve, today's budget for that CLI isn't spent, and fewer than `max_unreviewed` changes
 are waiting. A background change never merges itself, whatever the autonomy level; it waits in the
 inbox for you.
+
+## Running epics side by side
+
+```toml
+[scheduler]
+per_epic = 2   # most cards of one epic running at once; 0 means no limit
+```
+
+When cards are submitted with `plan_submit`, the scheduler takes one card from each epic in turn and
+never runs more than `per_epic` cards of one epic at once, so a large epic can't keep every worker
+from another. A card with no epic counts as an epic of its own. The workers' own `max_parallel`
+limits still apply.

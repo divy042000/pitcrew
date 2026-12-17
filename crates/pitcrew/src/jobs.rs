@@ -844,11 +844,14 @@ impl JobManager {
             self.expire_backlog(now)?;
         }
         let mut started = 0;
-        for (card_id, role) in self.store.queued()? {
-            let Ok(card) = self.card(&card_id) else {
-                self.drop_queued(&card_id, "the card can no longer be read");
+        let mut running = self.running_per_epic()?;
+        for (card, role) in self.fair_order()? {
+            let card_id = card.id.clone();
+            let area = epic_of(&card);
+            let limit = self.config.scheduler.per_epic;
+            if limit > 0 && running.get(&area).copied().unwrap_or(0) >= limit {
                 continue;
-            };
+            }
             if !self.dependencies_merged(&card)? {
                 continue;
             }
@@ -867,6 +870,7 @@ impl JobManager {
                 Ok(_) => {
                     self.store.dequeue(&card_id)?;
                     started += 1;
+                    *running.entry(area).or_insert(0) += 1;
                 }
                 // Nothing more can be done at this level: the founder re-plans.
                 Err(JobError::State(why)) if why.contains("needs re-planning") => {
@@ -877,6 +881,55 @@ impl JobManager {
             }
         }
         Ok(started)
+    }
+
+    /// How many build jobs are waiting for a slot, running or paused, by epic.
+    fn running_per_epic(&self) -> Result<HashMap<String, usize>, JobError> {
+        let mut running = HashMap::new();
+        for job in self.store.list(&JobFilter::default())? {
+            let busy = matches!(
+                job.status,
+                JobStatus::Queued | JobStatus::Running | JobStatus::Paused
+            );
+            if busy
+                && job.purpose == Purpose::Build
+                && let Ok(card) = self.card(&job.card_id)
+            {
+                *running.entry(epic_of(&card)).or_insert(0) += 1;
+            }
+        }
+        Ok(running)
+    }
+
+    /// The queued cards, taking one from each epic in turn (oldest first within
+    /// an epic), so one big epic doesn't start all its cards before another
+    /// starts any. Cards that can't be read leave the queue.
+    fn fair_order(&self) -> Result<Vec<(TaskCard, String)>, JobError> {
+        let mut by_epic: Vec<(String, std::collections::VecDeque<(TaskCard, String)>)> = Vec::new();
+        for (card_id, role) in self.store.queued()? {
+            let Ok(card) = self.card(&card_id) else {
+                self.drop_queued(&card_id, "the card can no longer be read");
+                continue;
+            };
+            let area = epic_of(&card);
+            match by_epic.iter_mut().find(|(a, _)| *a == area) {
+                Some((_, list)) => list.push_back((card, role)),
+                None => by_epic.push((area, std::collections::VecDeque::from([(card, role)]))),
+            }
+        }
+        let mut order = Vec::new();
+        loop {
+            let mut took = false;
+            for (_, list) in &mut by_epic {
+                if let Some(next) = list.pop_front() {
+                    order.push(next);
+                    took = true;
+                }
+            }
+            if !took {
+                return Ok(order);
+            }
+        }
     }
 
     /// Notes that the hub is in use, so background work waits.
@@ -2067,6 +2120,11 @@ impl JobManager {
         self.repo.remove(&wt)?;
         Ok(())
     }
+}
+
+/// The group a card counts in for sharing workers: its epic, else itself.
+fn epic_of(card: &TaskCard) -> String {
+    card.epic.clone().unwrap_or_else(|| card.id.clone())
 }
 
 /// Whether a command's output says that a file wasn't there.

@@ -203,6 +203,27 @@ impl Charter {
     }
 }
 
+/// How the scheduler shares workers between epics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Scheduler {
+    /// Most cards of one epic running at once, so no epic takes every worker.
+    /// 0 means no limit.
+    #[serde(default = "default_per_epic")]
+    pub per_epic: usize,
+}
+
+fn default_per_epic() -> usize {
+    2
+}
+
+impl Default for Scheduler {
+    fn default() -> Self {
+        Self {
+            per_epic: default_per_epic(),
+        }
+    }
+}
+
 /// Background work: low-risk goals worked on only when a CLI would otherwise
 /// waste its allowance. Off unless turned on here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -359,6 +380,9 @@ pub struct Config {
     /// Background work.
     #[serde(default)]
     pub backlog: Backlog,
+    /// How the scheduler shares workers.
+    #[serde(default)]
+    pub scheduler: Scheduler,
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,
@@ -390,6 +414,7 @@ impl Default for Config {
             brain: BrainSettings::default(),
             usage: UsageSettings::default(),
             backlog: Backlog::default(),
+            scheduler: Scheduler::default(),
             verify: Verify::default(),
             charter: Charter::default(),
             org: BTreeMap::new(),

@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- `[scheduler] per_epic`: independent epics run side by side, none taking more than its share.
 - `doc_write` and `epic_create` let principals write the PRD, epics and decisions into the brain.
 - Opt-in background work (`[backlog]`, `pitcrew init --background`, `backlog_add`): low-risk tasks started near a usage reset, never auto-merged.
 - `plan_submit` and a scheduler: submitted cards start as each one's dependencies are merged and its CLI has room in its window.

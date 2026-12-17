@@ -229,3 +229,30 @@ async fn a_recently_used_hub_holds_background_work_back() {
     jobs.hub_called();
     assert_eq!(jobs.tick().unwrap(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_epics_share_the_workers_and_none_takes_more_than_its_share() {
+    let (_dir, jobs) = project(ORG, vec![common::slow("codex")]);
+    let mut all = Vec::new();
+    for epic in ["x", "y"] {
+        for n in 1..=3 {
+            let mut c = card(&format!("{epic}{n}"), CHECK);
+            c.epic = Some(epic.to_string());
+            jobs.create_card(&c).unwrap();
+            all.push(c.id);
+        }
+    }
+    // The three cards of x are submitted first; y must still get its turn.
+    jobs.submit(&all, "lead").unwrap();
+    assert_eq!(jobs.tick().unwrap(), 4);
+    let running = |epic: &str| {
+        jobs.list(&JobFilter::default())
+            .unwrap()
+            .iter()
+            .filter(|j| j.card_id.starts_with(epic))
+            .count()
+    };
+    assert_eq!((running("x"), running("y")), (2, 2));
+    assert_eq!(jobs.tick().unwrap(), 0, "both epics are at their limit");
+    assert_eq!(jobs.queued().unwrap().len(), 2);
+}
