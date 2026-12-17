@@ -68,6 +68,8 @@ pub struct Outcome {
     pub usage: Usage,
     /// Present when the run failed.
     pub error: Option<(ErrorCode, String)>,
+    /// When a usage limit resets, if the run hit one and the CLI said.
+    pub resets_at_ms: Option<u64>,
 }
 
 impl Outcome {
@@ -78,6 +80,7 @@ impl Outcome {
             Event::Usage(usage) => self.usage = usage.clone(),
             Event::Completed { text } => self.final_text = Some(text.clone()),
             Event::Failed { code, message } => self.error = Some((*code, message.clone())),
+            Event::RateLimited { resets_at_ms, .. } => self.resets_at_ms = *resets_at_ms,
             _ => {}
         }
     }

@@ -4,10 +4,12 @@
 //! [`Event`](pitcrew_core::Event)s. pitcrew never reads a CLI's login or
 //! credential files; each CLI signs itself in.
 
+mod external;
 mod fake;
 pub mod probe;
 pub mod process;
 mod runner;
 
+pub use external::{ExternalRunner, PROTOCOL, parse_line, request_line};
 pub use fake::FakeRunner;
 pub use runner::{Canceller, Outcome, Probe, RunError, RunHandle, RunRequest, Runner, SignedIn};

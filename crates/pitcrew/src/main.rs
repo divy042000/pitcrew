@@ -5,6 +5,7 @@ use std::io::Write as _;
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use pitcrew::commands;
+use pitcrew::dashboard::Dashboard;
 use pitcrew_core::{Config, TaskCard};
 
 #[derive(Parser)]
@@ -21,11 +22,54 @@ enum Command {
         /// The CLI you will talk to.
         #[arg(long, value_parser = ["claude", "codex", "agy"])]
         hub: Option<String>,
+        /// Allow background work: low-risk tasks that use allowance that would
+        /// otherwise go unused. Off unless you ask for it.
+        #[arg(long)]
+        background: bool,
     },
     /// Check git, the configuration and each CLI.
     Doctor,
     /// List jobs.
     Status,
+    /// Show how each worker has done: pass rate and tokens per accepted task.
+    Stats,
+    /// List changes waiting for your approval.
+    Inbox,
+    /// Merge one job's change into your branch.
+    Apply {
+        /// The job id.
+        job: String,
+    },
+    /// What needs you, and what happened lately.
+    Digest {
+        /// How far back to look.
+        #[arg(long, default_value_t = 24)]
+        hours: u64,
+    },
+    /// Stop new jobs from starting.
+    Pause,
+    /// Let jobs start again.
+    Resume,
+    /// Show which kinds of work have earned the right to merge by themselves.
+    Autonomy,
+    /// Mark a merged change as wrong, which counts against its kind of work.
+    Flag {
+        /// The job id.
+        job: String,
+        /// What was wrong.
+        reason: String,
+    },
+    /// Let an epic that failed too often start work again.
+    Unpause {
+        /// The epic, or the card, that was paused.
+        epic: String,
+    },
+    /// Show the project on a local web page.
+    Dashboard {
+        /// Port on 127.0.0.1; 0 picks a free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -34,6 +78,17 @@ enum Command {
         /// Only this job.
         #[arg(long)]
         job: Option<String>,
+    },
+    /// Write the shared conventions into CLAUDE.md, AGENTS.md and GEMINI.md.
+    SyncInstructions {
+        /// Create instruction files that don't exist yet.
+        #[arg(long)]
+        create: bool,
+    },
+    /// Approve what agents may do on their own.
+    Charter {
+        #[command(subcommand)]
+        action: CharterAction,
     },
     /// Work with `pitcrew.toml`.
     Config {
@@ -46,8 +101,19 @@ enum Command {
         #[arg(long, default_value_t = 7)]
         days: u64,
     },
-    /// Serve the hub tools over MCP (your hub runs this).
-    Mcp,
+    /// Serve tools over MCP: the hub's by default, a worker's with `--role worker`.
+    Mcp {
+        /// Who is connecting.
+        #[arg(long, value_parser = ["hub", "worker"], default_value = "hub")]
+        role: String,
+    },
+    /// A stand-in worker used by tests.
+    #[command(hide = true)]
+    FakeWorker {
+        /// Create this file in the folder the request names.
+        #[arg(long)]
+        write: Option<String>,
+    },
     /// Print the JSON Schema of a pitcrew file format.
     Schema {
         /// Which format.
@@ -58,6 +124,14 @@ enum Command {
         /// Which shell.
         shell: Shell,
     },
+}
+
+#[derive(Subcommand)]
+enum CharterAction {
+    /// Approve the charter as it is now.
+    Approve,
+    /// Say whether the charter is approved.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -80,17 +154,45 @@ async fn main() -> anyhow::Result<()> {
     let dir = std::env::current_dir()?;
     let mut out = std::io::stdout();
     match cli.command {
-        Command::Init { hub } => commands::init(&dir, hub.as_deref(), &mut out)?,
+        Command::Init { hub, background } => {
+            let background = background || commands::ask_background(&dir);
+            commands::init(&dir, hub.as_deref(), background, &mut out)?;
+        }
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
+        Command::Stats => commands::stats(&dir, &mut out)?,
+        Command::Dashboard { port } => {
+            let dashboard = Dashboard::bind(dir, port).await?;
+            writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
+            dashboard.serve().await?;
+        }
+        Command::Autonomy => commands::autonomy(&dir, &mut out)?,
+        Command::Flag { job, reason } => commands::flag(&dir, &job, &reason, &mut out)?,
+        Command::Unpause { epic } => commands::unpause(&dir, &epic, &mut out)?,
+        Command::Pause => commands::set_paused(&dir, true, &mut out)?,
+        Command::Resume => commands::set_paused(&dir, false, &mut out)?,
+        Command::Inbox => commands::inbox(&dir, &mut out)?,
+        Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
+        Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
+        Command::SyncInstructions { create } => {
+            commands::sync_instructions(&dir, create, &mut out)?;
+        }
+        Command::Charter { action } => match action {
+            CharterAction::Approve => commands::charter_approve(&dir, &mut out)?,
+            CharterAction::Status => commands::charter_status(&dir, &mut out)?,
+        },
         Command::Config {
             action: ConfigAction::Check,
         } => {
             commands::config_check(&dir, &mut out)?;
         }
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
-        Command::Mcp => commands::mcp(&dir).await?,
+        Command::Mcp { role } if role == "worker" => commands::mcp_worker(&dir).await?,
+        Command::Mcp { .. } => commands::mcp(&dir).await?,
+        Command::FakeWorker { write } => {
+            commands::fake_worker(write.as_deref(), std::io::stdin().lock(), &mut out)?;
+        }
         Command::Schema { what } => {
             let schema = match what {
                 Format::Card => schemars::schema_for!(TaskCard),

@@ -72,6 +72,14 @@ fn init_is_safe_to_repeat_and_names_the_right_hub_command() {
 fn status_logs_gc_and_config_check_work_on_a_new_project() {
     let dir = repo();
     assert!(text(&run(dir.path(), &["status"])).contains("no jobs yet"));
+    assert!(text(&run(dir.path(), &["stats"])).contains("no finished attempts yet"));
+    assert!(text(&run(dir.path(), &["inbox"])).contains("nothing is waiting"));
+    assert!(text(&run(dir.path(), &["pause"])).contains("paused"));
+    assert!(text(&run(dir.path(), &["resume"])).contains("resumed"));
+    assert!(text(&run(dir.path(), &["resume"])).contains("not paused"));
+    assert!(text(&run(dir.path(), &["digest"])).contains("waiting for approval: 0"));
+    let bad = run(dir.path(), &["apply", "nonsense"]);
+    assert!(text(&bad).contains("not a job id"), "{}", text(&bad));
     assert!(run(dir.path(), &["logs"]).status.success());
     assert!(text(&run(dir.path(), &["gc"])).contains("0 worktree(s) removed"));
     assert!(text(&run(dir.path(), &["config", "check"])).contains("is valid"));
@@ -106,4 +114,239 @@ fn outside_a_repository_the_error_says_what_to_do() {
     let out = run(dir.path(), &["init"]);
     assert!(!out.status.success());
     assert!(text(&out).contains("git init"), "{}", text(&out));
+}
+
+#[test]
+fn init_allows_the_commands_that_fit_the_project() {
+    let dir = repo();
+    fs::write(dir.path().join("Cargo.toml"), "").unwrap();
+    let out = run(dir.path(), &["init"]);
+    assert!(out.status.success(), "{}", text(&out));
+    insta::assert_snapshot!(fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap());
+    assert!(text(&run(dir.path(), &["config", "check"])).contains("is valid"));
+
+    let plain = repo();
+    let out = run(plain.path(), &["init"]);
+    assert!(
+        text(&out).contains("no test commands are allowed yet"),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&run(plain.path(), &["config", "check"])).contains("is valid"));
+}
+
+#[test]
+fn plugin_files_are_valid_json() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/claude-code");
+    for file in [".claude-plugin/plugin.json", ".mcp.json"] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(value.is_object(), "{file}");
+    }
+    let manifest = fs::read_to_string(root.join(".claude-plugin/plugin.json")).unwrap();
+    assert!(manifest.contains("\"name\": \"pitcrew\""));
+    let servers = fs::read_to_string(root.join(".mcp.json")).unwrap();
+    assert!(servers.contains("\"mcp\""));
+}
+
+#[test]
+fn any_edit_cancels_the_charter_approval() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let status = |dir: &Path| text(&run(dir, &["charter", "status"]));
+    assert!(status(dir.path()).contains("not approved"));
+
+    let approved = run(dir.path(), &["charter", "approve"]);
+    assert!(approved.status.success(), "{}", text(&approved));
+    assert!(text(&approved).contains("feature"), "{}", text(&approved));
+    assert!(status(dir.path()).starts_with("approved"));
+
+    let config = dir.path().join("pitcrew.toml");
+    let text_now = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{text_now}\n# edited\n")).unwrap();
+    assert!(status(dir.path()).contains("not approved"));
+
+    // The charter document counts too.
+    run(dir.path(), &["charter", "approve"]);
+    assert!(status(dir.path()).starts_with("approved"));
+    let doc = dir.path().join(".pitcrew/brain");
+    fs::create_dir_all(&doc).unwrap();
+    fs::write(doc.join("charter.md"), "never touch billing").unwrap();
+    assert!(status(dir.path()).contains("not approved"));
+}
+
+#[test]
+fn the_approval_stays_out_of_git() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let ignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == ".pitcrew/charter.approved"));
+}
+
+#[test]
+fn a_paused_epic_shows_in_the_digest_until_unpaused() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    for at in 1..=3 {
+        pitcrew::breaker::strike(dir.path(), "orders", "x", at).unwrap();
+    }
+    let digest = text(&run(dir.path(), &["digest", "--hours", "100000"]));
+    assert!(
+        digest.starts_with("paused after repeated failures: orders"),
+        "{digest}"
+    );
+
+    let unpaused = run(dir.path(), &["unpause", "orders"]);
+    assert!(
+        text(&unpaused).contains("can start work again"),
+        "{}",
+        text(&unpaused)
+    );
+    let digest = text(&run(dir.path(), &["digest"]));
+    assert!(!digest.contains("paused after"), "{digest}");
+    assert!(text(&run(dir.path(), &["unpause", "orders"])).contains("wasn't paused"));
+}
+
+/// Twenty merged `tests` jobs in the project's database.
+fn seed_merged(dir: &Path) -> Vec<pitcrew_core::Job> {
+    let store = pitcrew_store::Store::open(&dir.join(".pitcrew/pitcrew.db")).unwrap();
+    (0..20)
+        .map(|i| {
+            let mut job = pitcrew_core::Job::new(format!("c{i}"), "codex", 1);
+            job.status = pitcrew_core::JobStatus::Merged;
+            store.insert(&job).unwrap();
+            store
+                .record_attempt(&pitcrew_core::LedgerEntry {
+                    job_id: job.id,
+                    card_id: job.card_id.clone(),
+                    cli: "codex".into(),
+                    model: None,
+                    difficulty: None,
+                    risk: None,
+                    attempt: 1,
+                    status: pitcrew_core::JobStatus::Merged,
+                    error: None,
+                    usage: pitcrew_core::Usage::default(),
+                    checked: true,
+                    ended_ms: i,
+                    pauses: 0,
+                    kind: Some(pitcrew_core::CardKind::Tests),
+                    role: None,
+                    purpose: pitcrew_core::Purpose::Build,
+                })
+                .unwrap();
+            job
+        })
+        .collect()
+}
+
+#[test]
+fn a_clean_record_suggests_l2_and_a_flag_takes_it_back() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let jobs = seed_merged(dir.path());
+
+    let table = text(&run(dir.path(), &["autonomy"]));
+    let line = table.lines().find(|l| l.starts_with("tests")).unwrap();
+    assert!(line.contains("L1") && line.contains("20"), "{table}");
+    assert!(line.contains("ready for L2"), "{table}");
+
+    // Once it is trusted, a flag says how to take the trust back.
+    let config = dir.path().join("pitcrew.toml");
+    let now = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{now}\n[charter.autonomy]\ntests = \"L2\"\n"),
+    )
+    .unwrap();
+    let flagged = run(
+        dir.path(),
+        &["flag", &jobs[19].id.to_string(), "broke the build"],
+    );
+    assert!(flagged.status.success(), "{}", text(&flagged));
+    assert!(
+        text(&flagged).contains("`tests = \"L1\"`"),
+        "{}",
+        text(&flagged)
+    );
+
+    let table = text(&run(dir.path(), &["autonomy"]));
+    let line = table.lines().find(|l| l.starts_with("tests")).unwrap();
+    assert!(
+        line.contains("L2") && !line.contains("ready for"),
+        "{table}"
+    );
+    assert!(line.contains("19"), "{table}");
+}
+
+#[test]
+fn only_a_merged_job_can_be_flagged() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    let job = pitcrew_core::Job::new("c1", "codex", 1);
+    store.insert(&job).unwrap();
+    let out = run(dir.path(), &["flag", &job.id.to_string(), "why"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("only a merged job"), "{}", text(&out));
+}
+
+#[test]
+fn conventions_are_written_into_the_instruction_files() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let missing = run(dir.path(), &["sync-instructions"]);
+    assert!(!missing.status.success());
+    assert!(text(&missing).contains("write"), "{}", text(&missing));
+
+    fs::write(
+        dir.path().join(".pitcrew/brain/conventions.md"),
+        "Use snake_case.\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("CLAUDE.md"), "# My own notes\nkeep this\n").unwrap();
+    let first = text(&run(dir.path(), &["sync-instructions"]));
+    assert!(first.contains("updated CLAUDE.md"), "{first}");
+    assert!(first.contains("skipped AGENTS.md"), "{first}");
+    assert!(!dir.path().join("AGENTS.md").exists());
+    let claude = fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap();
+    assert!(
+        claude.starts_with("# My own notes\nkeep this\n"),
+        "{claude}"
+    );
+    assert!(claude.contains("Use snake_case."), "{claude}");
+
+    let again = text(&run(dir.path(), &["sync-instructions"]));
+    assert!(again.contains("unchanged CLAUDE.md"), "{again}");
+
+    let created = text(&run(dir.path(), &["sync-instructions", "--create"]));
+    assert!(
+        created.contains("updated AGENTS.md") && created.contains("updated GEMINI.md"),
+        "{created}"
+    );
+    assert!(
+        fs::read_to_string(dir.path().join("GEMINI.md"))
+            .unwrap()
+            .contains("Use snake_case.")
+    );
+}
+
+#[test]
+fn init_turns_background_work_on_only_when_asked() {
+    let plain = repo();
+    assert!(run(plain.path(), &["init"]).status.success());
+    let config = fs::read_to_string(plain.path().join("pitcrew.toml")).unwrap();
+    assert!(!config.contains("[backlog]"), "{config}");
+
+    let asked = repo();
+    assert!(
+        run(asked.path(), &["init", "--background"])
+            .status
+            .success()
+    );
+    let config = fs::read_to_string(asked.path().join("pitcrew.toml")).unwrap();
+    assert!(
+        config.contains("[backlog]") && config.contains("enabled = true"),
+        "{config}"
+    );
 }

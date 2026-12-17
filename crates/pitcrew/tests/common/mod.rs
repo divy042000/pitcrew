@@ -9,11 +9,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pitcrew::jobs::JobManager;
-use pitcrew_core::{Acceptance, Config, Difficulty, Event, Risk, TaskCard};
+use pitcrew_core::{Acceptance, CardKind, Config, Difficulty, Event, Risk, TaskCard};
 use pitcrew_git::Repo;
 use pitcrew_runners::{FakeRunner, Runner};
 
 pub fn project(config: &str, runners: Vec<FakeRunner>) -> (tempfile::TempDir, Arc<JobManager>) {
+    project_with(config, |_| {
+        runners
+            .into_iter()
+            .map(|r| Arc::new(r) as Arc<dyn Runner>)
+            .collect()
+    })
+}
+
+/// Like `project`, but the workers are made from the loaded configuration.
+pub fn project_with(
+    config: &str,
+    runners: impl FnOnce(&Config) -> Vec<Arc<dyn Runner>>,
+) -> (tempfile::TempDir, Arc<JobManager>) {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         &["init", "-q", "-b", "main"][..],
@@ -32,11 +45,16 @@ pub fn project(config: &str, runners: Vec<FakeRunner>) -> (tempfile::TempDir, Ar
         assert!(ok.success(), "git {args:?}");
     }
     fs::write(dir.path().join(".gitignore"), ".pitcrew/\n").unwrap();
-    let config = Config::from_toml(config).unwrap().config;
-    let runners = runners
-        .into_iter()
-        .map(|r| Arc::new(r) as Arc<dyn Runner>)
-        .collect();
+    // Unless a test sets its own list, allow the git checks the cards use.
+    let config = if config.contains("[verify]") {
+        config.to_string()
+    } else {
+        format!("{config}\n[verify]\nallow = [\"git cat-file\"]")
+    };
+    // The charter is approved against the file on disk.
+    fs::write(dir.path().join("pitcrew.toml"), &config).unwrap();
+    let config = Config::from_toml(&config).unwrap().config;
+    let runners = runners(&config);
     let manager = JobManager::open(Repo::discover(dir.path()).unwrap(), config, runners).unwrap();
     (dir, manager)
 }
@@ -56,6 +74,12 @@ pub fn card(id: &str, command: &str) -> TaskCard {
         risk: Risk::Low,
         depends_on: vec![],
         target: None,
+        contracts: vec![],
+        do_not_change: vec![],
+        kind: CardKind::default(),
+        epic: None,
+        frozen_tests: vec![],
+        backlog_goal: None,
     }
 }
 
@@ -75,5 +99,6 @@ pub fn slow(name: &str) -> FakeRunner {
             },
         )],
         writes: vec![],
+        ..FakeRunner::default()
     }
 }

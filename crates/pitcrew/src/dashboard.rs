@@ -1,0 +1,346 @@
+//! A web page about one project, for this computer only.
+//!
+//! It listens on the loopback address, and every request must carry the token
+//! printed at launch. The page can approve, reject and pause; those requests
+//! (POST) must carry the token in a header, be JSON, and come from this page.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse as _, Response};
+use axum::routing::{get, post};
+use pitcrew_core::ledger::summarize;
+use pitcrew_core::{Config, JobStatus};
+use pitcrew_git::Repo;
+use pitcrew_store::{JobFilter, Store};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use ulid::Ulid;
+
+use crate::inbox;
+use crate::jobs::{Approver, JobManager, PAUSE_FILE};
+
+const PAGE: &str = include_str!("dashboard.html");
+const TOKEN_HEADER: &str = "x-pitcrew-token";
+
+struct Project {
+    repo: Repo,
+    token: String,
+    port: u16,
+}
+
+/// A bound dashboard, ready to serve.
+pub struct Dashboard {
+    listener: TcpListener,
+    router: Router,
+    url: String,
+}
+
+impl Dashboard {
+    /// Binds to `port` on the loopback address; `0` picks a free one.
+    pub async fn bind(dir: PathBuf, port: u16) -> anyhow::Result<Self> {
+        let repo = Repo::discover(&dir)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        let port = listener.local_addr()?.port();
+        // Two ids carry 160 random bits.
+        let token = format!("{}{}", Ulid::generate(), Ulid::generate());
+        let url = format!("http://127.0.0.1:{port}/?token={token}");
+        Ok(Self {
+            listener,
+            router: router(repo, token, port),
+            url,
+        })
+    }
+
+    /// The address to open, with its token.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The address it listens on.
+    pub fn address(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
+    /// Serves until the process is stopped.
+    pub async fn serve(self) -> std::io::Result<()> {
+        axum::serve(self.listener, self.router).await
+    }
+}
+
+/// The dashboard's routes.
+pub fn router(repo: Repo, token: String, port: u16) -> Router {
+    let project = Arc::new(Project { repo, token, port });
+    Router::new()
+        .route("/", get(|| async { Html(PAGE) }))
+        .route("/api/state", get(state))
+        .route("/api/decide", post(decide))
+        .route("/api/pause", post(pause))
+        .route("/api/org", post(org))
+        .layer(middleware::from_fn_with_state(project.clone(), guard))
+        .with_state(project)
+}
+
+/// Whether a request names this computer and carries the token.
+fn allowed(project: &Project, request: &Request) -> bool {
+    let header_is = |name, wanted: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == wanted)
+    };
+    // A web page elsewhere can point its own name at 127.0.0.1.
+    let host = header_is("host", &format!("127.0.0.1:{}", project.port))
+        || header_is("host", &format!("localhost:{}", project.port));
+    let query = request.uri().query().unwrap_or_default();
+    let token = header_is(TOKEN_HEADER, &project.token)
+        || query
+            .split('&')
+            .any(|pair| pair.strip_prefix("token=") == Some(project.token.as_str()));
+    host && token
+}
+
+/// Refuses requests for another host name, or without the token.
+async fn guard(State(project): State<Arc<Project>>, request: Request, next: Next) -> Response {
+    if !allowed(&project, &request) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+             connect-src 'self'; frame-ancestors 'none'",
+        ),
+    );
+    response
+}
+
+/// Why a POST isn't accepted. Run after `guard`, which has checked the host.
+fn post_refused(project: &Project, headers: &HeaderMap) -> Option<StatusCode> {
+    // The token in a header only: a link or an image tag from another site can't set one.
+    let token = headers
+        .get(TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == project.token);
+    if !token {
+        return Some(StatusCode::FORBIDDEN);
+    }
+    // A page elsewhere that sends this type must first ask permission, and is refused.
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|t| t.trim() == "application/json")
+        });
+    if !json {
+        return Some(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let ours = [
+            format!("http://127.0.0.1:{}", project.port),
+            format!("http://localhost:{}", project.port),
+        ];
+        if !ours.iter().any(|o| origin.to_str().is_ok_and(|v| v == o)) {
+            return Some(StatusCode::FORBIDDEN);
+        }
+    }
+    None
+}
+
+#[derive(serde::Deserialize)]
+struct Decision {
+    job_id: String,
+    action: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Approves (merges) or rejects a waiting change, as the founder.
+async fn decide(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(decision) = serde_json::from_slice::<Decision>(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "expected {job_id, action, reason?}",
+        )
+            .into_response();
+    };
+    let Ok(id) = Ulid::from_string(&decision.job_id) else {
+        return (StatusCode::BAD_REQUEST, "job_id is not a job id").into_response();
+    };
+    let result = async {
+        let (repo, loaded) = crate::commands::open(project.repo.root())?;
+        let jobs = JobManager::open(repo, loaded.config, Vec::new())?;
+        match decision.action.as_str() {
+            "apply" => jobs.apply(id, Approver::Founder).await?,
+            "reject" => jobs.reject(id, decision.reason.as_deref().unwrap_or_default())?,
+            other => anyhow::bail!("action must be apply or reject, not `{other}`"),
+        }
+        anyhow::Ok(decision.action.clone())
+    }
+    .await;
+    match result {
+        Ok(action) => Json(json!({"done": action})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
+    }
+}
+
+/// Replaces the `[org]` table of `pitcrew.toml`. That changes the file, so the
+/// charter has to be approved again.
+async fn org(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(org) = serde_json::from_slice::<
+        std::collections::BTreeMap<String, pitcrew_core::org::Role>,
+    >(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "expected {role: {kind, staff, reports_to?, escalate_to?}}",
+        )
+            .into_response();
+    };
+    let path = project.repo.root().join(crate::commands::CONFIG_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    match crate::config_edit::replace_org(&text, &org) {
+        Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+        Ok(edited) => match std::fs::write(&path, edited) {
+            Ok(()) => Json(json!({
+                "saved": true,
+                "note": "Saving changes pitcrew.toml, which cancels the charter approval until you run `pitcrew charter approve`."
+            }))
+            .into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        },
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PauseRequest {
+    paused: bool,
+}
+
+/// Stops new jobs from starting, or lets them start again.
+async fn pause(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(request) = serde_json::from_slice::<PauseRequest>(&body) else {
+        return (StatusCode::BAD_REQUEST, "expected {paused: true|false}").into_response();
+    };
+    let mut sink = Vec::new();
+    match crate::commands::set_paused(project.repo.root(), request.paused, &mut sink) {
+        Ok(()) => Json(json!({"paused": request.paused})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn state(State(project): State<Arc<Project>>) -> Response {
+    match read(&project.repo) {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// Every saved card with where it stands: the status of its latest build job,
+/// else `queued` if the scheduler holds it, else `new`.
+fn cards(
+    folder: &std::path::Path,
+    jobs: &[pitcrew_core::Job],
+    queued: &[(String, String)],
+) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut cards: Vec<pitcrew_core::TaskCard> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| serde_json::from_str(&text).ok())
+        .collect();
+    cards.sort_by(|a, b| a.id.cmp(&b.id));
+    cards
+        .iter()
+        .map(|c| {
+            // Ids sort by creation time, so the last job is the latest.
+            let latest = jobs
+                .iter()
+                .filter(|j| j.card_id == c.id && j.purpose == pitcrew_core::Purpose::Build)
+                .max_by_key(|j| j.id);
+            let status = latest.map_or_else(
+                || {
+                    if queued.iter().any(|(id, _)| *id == c.id) {
+                        "queued"
+                    } else {
+                        "new"
+                    }
+                },
+                |j| JobStatus::as_str(j.status),
+            );
+            json!({
+                "id": c.id, "title": c.title, "epic": c.epic,
+                "depends_on": c.depends_on, "status": status,
+            })
+        })
+        .collect()
+}
+
+/// Everything the page shows, read fresh.
+fn read(repo: &Repo) -> anyhow::Result<Value> {
+    let home = repo.root().join(".pitcrew");
+    let db = home.join("pitcrew.db");
+    let (jobs, ledger, queued) = if db.exists() {
+        let store = Store::open(&db)?;
+        (
+            store.list(&JobFilter::default())?,
+            store.ledger()?,
+            store.queued()?,
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+    let cards = cards(&home.join("brain/cards"), &jobs, &queued);
+    let waiting: Vec<Ulid> = inbox::waiting(&jobs).iter().map(|j| j.id).collect();
+    let jobs: Vec<Value> = jobs
+        .iter()
+        .map(|j| {
+            let note = j.summary.as_deref().and_then(|s| s.lines().next());
+            json!({
+                "id": j.id, "card_id": j.card_id, "cli": j.cli, "attempt": j.attempt,
+                "status": JobStatus::as_str(j.status), "risk": j.risk,
+                "risk_reasons": j.risk_reasons, "note": note,
+                "waiting": waiting.contains(&j.id),
+            })
+        })
+        .collect();
+    let config = match std::fs::read_to_string(repo.root().join(crate::commands::CONFIG_FILE)) {
+        Ok(text) => Config::from_toml(&text)?.config,
+        Err(_) => Config::default(),
+    };
+    Ok(json!({
+        "paused": repo.root().join(PAUSE_FILE).exists(),
+        "jobs": jobs,
+        "cards": cards,
+        "stats": summarize(&ledger),
+        "org": config.org,
+    }))
+}

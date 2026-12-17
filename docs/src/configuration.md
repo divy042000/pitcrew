@@ -17,8 +17,240 @@ enabled = false           # Claude Code as a worker is opt-in
 [permissions]
 default = "edit"          # read_only or edit
 
+[verify]
+# Commands pitcrew may run to check a worker's change, by how they start.
+allow = ["cargo test", "cargo clippy"]
+# Run on every change first; a failure stops the checks.
+fmt = "cargo fmt --check"
+lint = "cargo clippy -- -D warnings"
+# The whole suite. A change is merged only if this passes on the merged result.
+# It runs in a fresh copy, so expect a full build each time.
+full = "cargo test"
+
 [logs]
 redact = false            # true: keep lengths, not prompt or output text
 ```
 
+## Allowed commands
+
+A task card lists commands that must pass. pitcrew runs one only if it starts, word for word,
+with an entry in `verify.allow`. `"cargo test"` allows `cargo test -p core`, but not `cargo build`.
+
+- Commands run without a shell, so pipes, `&&`, redirects and variables are refused.
+- A bare program name is looked up on PATH, never in the worktree.
+- An empty list allows nothing. `pitcrew init` fills it in for Cargo, npm, Python and Go projects.
+
+The list limits what a card can ask for. It is not a sandbox: see
+[Vendor terms and safety](terms-and-safety.md).
+
+## Organisation
+
+You can name your own roles and give each a list of `cli:model` choices, most preferred first.
+`config check` validates the chart. Give `delegate` a `role` instead of a `cli` and pitcrew picks
+the role's first staff member whose worker is turned on and not at a usage limit. After two
+attempts at a level that failed or were rejected, the card goes to that level's `escalate_to`;
+when the top level has failed twice, `delegate` says the card needs re-planning.
+
+The lowest rung of a ladder (an engineer that escalates upwards and that nothing escalates to)
+only takes fully specified cards: `files_in_scope`, acceptance commands, and `contracts` or
+`frozen_tests`. A vaguer card is refused with a list of what is missing, so the smallest models
+aren't asked to make design decisions.
+
+If more than 30% of the last 20 cards of one kind that started at the lowest level had to move up,
+new cards of that kind start one level higher (a `skip_level` line is written to the log). The
+ledger, which `pitcrew stats` reads, is what counts.
+
+```toml
+[org.cto]
+kind = "principal"        # principal, manager, lead, engineer, qa or reviewer
+staff = ["claude:opus"]
+
+[org.lead]
+kind = "lead"
+staff = ["codex:your-model"]
+reports_to = "cto"
+
+[org.sde1]
+kind = "engineer"
+staff = ["agy:your-model", "codex:your-small-model"]
+reports_to = "lead"
+escalate_to = "sde2"
+
+[org.sde2]
+kind = "engineer"
+staff = ["agy:your-strong-model"]
+reports_to = "lead"
+```
+
 The `[routing]` section is read but not used until automatic routing is built.
+
+## Charter and autonomy
+
+The charter says what agents may do without asking you. It is the part of `pitcrew.toml` that only
+you should change.
+
+```toml
+[charter]
+protected = ["docs/legal"]          # changes here always need you
+
+[charter.autonomy]                  # by kind of card; a kind that isn't listed is L1
+tests = "L2"
+docs = "L2"
+feature = "L1"
+chore = "L0"
+
+[charter.weekly_tokens]             # how much you are willing to spend per worker each week
+codex = 5000000
+```
+
+- **L0**: agents may plan the work but not start it.
+- **L1**: agents do the work; every change waits for approval.
+- **L2**: low-risk changes are merged without waiting, once you have approved the charter.
+
+Autonomy only takes effect after `pitcrew charter approve`. The approval is a fingerprint of
+`pitcrew.toml` and `.pitcrew/brain/charter.md`, so any edit to either cancels it until you
+approve again. `pitcrew charter status` says where things stand.
+
+An `L2` kind merges by itself only when all of these hold:
+
+- the charter is approved, and is still exactly the one that was approved when pitcrew started
+  (edit and re-approve while it runs, and it waits until you restart pitcrew);
+- the change is rated low risk, and it passed its checks;
+- no reviewer rejected it. Medium and high risk changes always wait, as before.
+
+Each automatic merge is written to the log as `auto_merge`; one that was held back as
+`auto_merge_skipped`, with the reason.
+
+## Circuit breakers
+
+When three things go wrong in one epic within a day (a job fails its checks, a reviewer rejects a
+change, or the full-suite merge gate refuses one), pitcrew pauses the epic: `delegate` refuses its
+cards and `pitcrew digest` lists it first. Look at what went wrong, then run
+`pitcrew unpause <epic>`, which also forgets the failures counted so far. Cards that belong to no
+epic have no breaker; the engineer ladder stops them instead.
+
+## Earning autonomy
+
+`pitcrew autonomy` shows, for each kind of card, its level, how many changes were merged and how
+many of them nobody found fault with. A kind is suggested for L2 after at least 20 merges, 95% of
+them clean, and none of the latest 20 flagged. pitcrew only suggests; changing the level is your
+edit to `pitcrew.toml`, followed by `pitcrew charter approve`.
+
+If a merged change turns out to be wrong, `pitcrew flag <job> "what was wrong"` counts it against
+its kind. If that kind is at L2, the command prints the line that lowers it to L1. pitcrew never
+edits `pitcrew.toml` itself, because that would cancel your approval of the charter.
+
+## The brain and context bundles
+
+```toml
+[brain]
+bundle = false          # off until it has been measured to help
+budget_tokens = 8000
+sparse_max_files = 0    # 0 = off; e.g. 3 gives cards naming up to 3 files a smaller checkout
+```
+
+With `bundle = true`, each worker is given the smallest useful context instead of every file the
+card names: the project conventions, the card's own references, its interfaces, summaries of the
+cards it depends on, and the best search hits for its title and goal, always in that order so a
+CLI's prompt cache can reuse the start. Whatever doesn't fit in `budget_tokens` is named at the end,
+so the worker knows what exists.
+
+## One set of conventions for every CLI
+
+Write your project's conventions once in `.pitcrew/brain/conventions.md`, then run
+`pitcrew sync-instructions`. It puts them between `<!-- pitcrew:start -->` and
+`<!-- pitcrew:end -->` in `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, adds the block to the end of a
+file that doesn't have one yet, and never touches text outside the markers. A file that doesn't
+exist is skipped unless you pass `--create`.
+
+`GEMINI.md` is the file the Gemini CLI reads; the name Antigravity reads has not been confirmed,
+so check it before relying on this for that CLI.
+
+With `sparse_max_files` above 0, a card that names that many files or fewer gets a worktree holding
+only the folders those files are in (plus the files at the top of the project). If one of its
+checks then fails with a "file not found" message, pitcrew widens the worktree to everything, once,
+records a `widened` event and runs the checks again.
+
+## Usage windows
+
+CLIs don't say how much allowance is left, so pitcrew learns it. It counts the tokens it sends to
+each CLI in the current window (uncached input once, cached input a tenth, output five times), and
+each time the CLI says its limit was reached it notes that count. The estimated allowance is the
+median of the last 20 hits. Until the first hit pitcrew only knows what it has used, and
+`pitcrew stats` shows "learning". The counts are kept in `.pitcrew/pitcrew.db`, so they survive
+restarts.
+
+```toml
+[usage]
+window_hours = 5
+
+[usage.weights]
+"codex:big-model" = 2.0   # a model whose tokens use the allowance faster
+```
+
+## Background work (off by default)
+
+Background work spends allowance that would otherwise expire unused: low-risk tests, docs or
+refactoring, started near the end of a usage window. It is off unless you turn it on, with
+`pitcrew init --background` or by writing `[backlog] enabled = true`.
+
+```toml
+[backlog]
+enabled = true
+goals = ["raise test coverage", "keep the docs current"]
+reserve = 0.3              # share of the allowance kept for your own work
+max_unreviewed = 10        # stop while this many background changes wait for you
+stale_days = 7             # unreviewed changes older than this are dropped
+quiet_minutes = 20         # the hub must have been unused this long
+reset_within_minutes = 60  # only start this close to a window's reset
+daily_tokens = { codex = 200000 }   # a CLI not listed gets none
+```
+
+The hub adds a card with `backlog_add`. The card must be low risk, of kind tests, docs or refactor,
+and set `backlog_goal` to a position in `goals`. It starts only when every condition holds: the hub
+has been quiet, the CLI's window resets soon (so pitcrew must already know when), allowance is left
+after the reserve, today's budget for that CLI isn't spent, and fewer than `max_unreviewed` changes
+are waiting. A background change never merges itself, whatever the autonomy level; it waits in the
+inbox for you.
+
+## Running epics side by side
+
+```toml
+[scheduler]
+per_epic = 2   # most cards of one epic running at once; 0 means no limit
+```
+
+When cards are submitted with `plan_submit`, the scheduler takes one card from each epic in turn and
+never runs more than `per_epic` cards of one epic at once, so a large epic can't keep every worker
+from another. A card with no epic counts as an epic of its own. The workers' own `max_parallel`
+limits still apply.
+
+## Learned routing (off by default)
+
+```toml
+[routing]
+learned = true
+```
+
+By default a card goes to the first available entry in its role's `staff` list. With
+`learned = true`, when two or more entries are available pitcrew chooses among them from the ledger:
+for each CLI and model at that role it counts the attempts whose checks passed and failed, draws a
+plausible pass rate from that record (Thompson sampling, so entries with little history still get
+tried), and divides by the tokens the entry usually spends. The choice is written to the log as
+`learned_pick`. Turn it on only after the ledger has some history; it has not been measured against
+the plain order yet.
+
+Each merged card is also remembered in `.pitcrew/brain/recipes/<kind>.jsonl` (who did it, at what
+difficulty, with how many tokens, in which files). With `[brain] bundle = true`, once five cards of a
+kind have merged, a worker's bundle gains one line such as "Similar cards were done by codex:small
+touching src/api, tests."
+
+## How long `job_wait` blocks
+
+```toml
+[mcp]
+wait_s = 50   # 1 to 300
+```
+
+`job_wait` holds a call open at most this long, so a hub with a short tool timeout isn't cut off.
+See [Codex CLI](hub-codex.md) and [Antigravity CLI](hub-antigravity.md).

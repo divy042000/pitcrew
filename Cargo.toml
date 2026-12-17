@@ -17,6 +17,8 @@ pitcrew-core = { path = "crates/pitcrew-core", version = "0.1.0" }
 pitcrew-store = { path = "crates/pitcrew-store", version = "0.1.0" }
 pitcrew-git = { path = "crates/pitcrew-git", version = "0.1.0" }
 pitcrew-runners = { path = "crates/pitcrew-runners", version = "0.1.0" }
+pitcrew-brain = { path = "crates/pitcrew-brain", version = "0.1.0" }
+pitcrew-router = { path = "crates/pitcrew-router", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -34,3 +36,8 @@ todo = "warn"
 print_stdout = "warn"
 module_name_repetitions = "allow"
 missing_errors_doc = "allow"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

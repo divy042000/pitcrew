@@ -190,8 +190,27 @@ ships as a single binary.
 ## What is the current status of pitcrew?
 
 pitcrew is in early development as of December 2026. The task card format, configuration, job
-engine, git worktree handling, hub tools and setup commands are built and tested against a fake
-worker. It can't run a real worker CLI yet, and there is no release.
+engine, git worktree handling, hub tools, setup commands, risk rating, usage-limit pausing and a
+local dashboard are built and tested against a fake worker. It can't run a real worker CLI yet,
+and there is no release.
+
+## What commands does pitcrew have?
+
+These commands exist in the code today. None can be installed until there is a release.
+
+| Command | What it does |
+|---|---|
+| `pitcrew init` | Sets up pitcrew in a git repository and prints the one command that connects your hub. |
+| `pitcrew doctor` | Checks git, the configuration and each CLI, with a fix for every problem. |
+| `pitcrew status` | Lists jobs. |
+| `pitcrew stats` | Shows how each worker has done: pass rate and tokens per accepted task. |
+| `pitcrew inbox` | Lists changes waiting for your approval. |
+| `pitcrew apply <job>` | Merges one job's change into your branch. High-risk changes can only be merged this way. |
+| `pitcrew digest` | Shows what needs you and what happened lately. |
+| `pitcrew pause` and `pitcrew resume` | Stop new jobs from starting, and let them start again. |
+| `pitcrew dashboard` | Opens a page on your own computer with jobs, results and the org chart, where you can merge, reject and pause. |
+| `pitcrew logs`, `config check`, `gc` | Print the run log, check `pitcrew.toml`, and remove old worktrees. |
+| `pitcrew mcp` | Serves the hub tools; your hub CLI runs this. |
 
 ## How do I install pitcrew?
 
@@ -205,7 +224,7 @@ pitcrew has no release yet. Once v0.1 is released, it is expected to install wit
 | **v0.1** | Claude Code hands a task card to Codex and gets back a summary, a diff and test results. |
 | **v0.2** | Antigravity as a worker, parallel jobs, cross-vendor review, retries with feedback, and Codex or Antigravity as the hub. |
 | **v0.3** | The shared brain, with full-text search for every CLI. |
-| **v0.4** | Usage tracking per CLI, routing by task difficulty, and automatic failover. |
+| **v0.4** | Usage tracking per CLI, routing by task difficulty, and pausing at usage limits. |
 | **Later** | A learned router, local models, API-key support for teams, and a local web view. |
 
 ## How can I contribute to pitcrew?

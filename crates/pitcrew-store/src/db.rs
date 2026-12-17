@@ -4,19 +4,35 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use pitcrew_core::{Job, JobStatus, TransitionError};
+use pitcrew_core::quota::Window;
+use pitcrew_core::{Job, JobStatus, LedgerEntry, TransitionError};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use ulid::Ulid;
 
 /// One SQL script per schema version, applied in order.
-const MIGRATIONS: &[&str] = &["CREATE TABLE jobs (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE jobs (
     id         TEXT PRIMARY KEY,
     card_id    TEXT NOT NULL,
     status     TEXT NOT NULL,
     data       TEXT NOT NULL
 );
 CREATE INDEX jobs_card ON jobs(card_id);
-CREATE INDEX jobs_status ON jobs(status);"];
+CREATE INDEX jobs_status ON jobs(status);",
+    "CREATE TABLE ledger (
+    job_id     TEXT PRIMARY KEY,
+    data       TEXT NOT NULL
+);",
+    "CREATE TABLE windows (
+    cli        TEXT PRIMARY KEY,
+    data       TEXT NOT NULL
+);",
+    "CREATE TABLE queue (
+    card_id    TEXT PRIMARY KEY,
+    role       TEXT NOT NULL,
+    added_ms   INTEGER NOT NULL
+);",
+];
 
 /// Why a database operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -137,6 +153,80 @@ impl Store {
         tx.commit()?;
         Ok(job)
     }
+
+    /// Writes the ledger entry for an attempt, replacing any earlier one.
+    pub fn record_attempt(&self, entry: &LedgerEntry) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO ledger (job_id, data) VALUES (?1, ?2)
+             ON CONFLICT(job_id) DO UPDATE SET data = excluded.data",
+            params![entry.job_id.to_string(), serde_json::to_string(entry)?],
+        )?;
+        Ok(())
+    }
+
+    /// Queues a card for a role, keeping its place if it is already queued.
+    pub fn enqueue(&self, card_id: &str, role: &str, now_ms: u64) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO queue (card_id, role, added_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(card_id) DO UPDATE SET role = excluded.role",
+            params![card_id, role, i64::try_from(now_ms).unwrap_or(i64::MAX)],
+        )?;
+        Ok(())
+    }
+
+    /// Queued cards as `(card, role)`, oldest first.
+    pub fn queued(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT card_id, role FROM queue ORDER BY added_ms, card_id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Takes a card off the queue. Returns whether it was there.
+    pub fn dequeue(&self, card_id: &str) -> Result<bool, StoreError> {
+        let removed = self
+            .conn()
+            .execute("DELETE FROM queue WHERE card_id = ?1", [card_id])?;
+        Ok(removed > 0)
+    }
+
+    /// The usage window kept for a CLI.
+    pub fn get_window(&self, cli: &str) -> Result<Option<Window>, StoreError> {
+        let data: Option<String> = self
+            .conn()
+            .query_row("SELECT data FROM windows WHERE cli = ?1", [cli], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        data.map(|d| Ok(serde_json::from_str(&d)?)).transpose()
+    }
+
+    /// Every kept usage window, by CLI name.
+    pub fn windows(&self) -> Result<Vec<Window>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT data FROM windows ORDER BY cli")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
+
+    /// Keeps a CLI's usage window, replacing the earlier one.
+    pub fn put_window(&self, window: &Window) -> Result<(), StoreError> {
+        self.conn().execute(
+            "INSERT INTO windows (cli, data) VALUES (?1, ?2)
+             ON CONFLICT(cli) DO UPDATE SET data = excluded.data",
+            params![window.cli, serde_json::to_string(window)?],
+        )?;
+        Ok(())
+    }
+
+    /// All ledger entries, oldest attempt first.
+    pub fn ledger(&self) -> Result<Vec<LedgerEntry>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT data FROM ledger ORDER BY job_id")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.map(|data| Ok(serde_json::from_str(&data?)?)).collect()
+    }
 }
 
 fn read(conn: &Connection, id: Ulid) -> Result<Job, StoreError> {
@@ -208,6 +298,26 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, StoreError::Transition(_)));
         assert_eq!(store.get(job.id).unwrap().status, JobStatus::Queued);
+    }
+
+    #[test]
+    fn a_version_1_database_is_upgraded_and_keeps_its_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pitcrew.db");
+        let job = Job::new("C-1", "codex", 1);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO jobs (id, card_id, status, data) VALUES (?1, 'C-1', 'queued', ?2)",
+                params![job.id.to_string(), serde_json::to_string(&job).unwrap()],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.get(job.id).unwrap(), job);
+        assert_eq!(store.ledger().unwrap().len(), 0);
     }
 
     #[test]

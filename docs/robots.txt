@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://divy042000.github.io/pitcrew/sitemap.xml

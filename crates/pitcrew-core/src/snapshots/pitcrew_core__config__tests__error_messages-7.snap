@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"[runners.mine]\\nenabled = true\")"
+---
+pitcrew.toml: runners.mine isn't built in, so it needs `command = [...]`

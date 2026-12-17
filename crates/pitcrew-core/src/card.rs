@@ -21,7 +21,9 @@ pub enum Difficulty {
 }
 
 /// How much damage a wrong change could do.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Risk {
     /// Easy to notice and undo.
@@ -31,6 +33,74 @@ pub enum Risk {
     Medium,
     /// Touches security, data or money.
     High,
+}
+
+/// What sort of work a card is. Autonomy and routing can differ by kind.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum CardKind {
+    /// New behaviour.
+    #[default]
+    Feature,
+    /// A bug fix.
+    Fix,
+    /// Tests only.
+    Tests,
+    /// Documentation only.
+    Docs,
+    /// A change that keeps behaviour the same.
+    Refactor,
+    /// Upkeep, such as formatting or a version bump.
+    Chore,
+}
+
+impl CardKind {
+    /// Every kind, in the order shown to people.
+    pub const ALL: [Self; 6] = [
+        Self::Feature,
+        Self::Fix,
+        Self::Tests,
+        Self::Docs,
+        Self::Refactor,
+        Self::Chore,
+    ];
+
+    /// The name used in files.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Feature => "feature",
+            Self::Fix => "fix",
+            Self::Tests => "tests",
+            Self::Docs => "docs",
+            Self::Refactor => "refactor",
+            Self::Chore => "chore",
+        }
+    }
+}
+
+/// An interface fixed before coding, so that cards done side by side fit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Contract {
+    /// What it is, such as `function`, `http` or `data`.
+    pub kind: String,
+    /// Its name, such as `orders::list` or `GET /orders`.
+    pub name: String,
+    /// The exact signature or shape.
+    pub shape: String,
 }
 
 /// What must be true for a card to be done.
@@ -82,6 +152,25 @@ pub struct TaskCard {
     /// Forces a worker; the router decides when absent.
     #[serde(default)]
     pub target: Option<Target>,
+    /// Interfaces this card provides or relies on.
+    #[serde(default)]
+    pub contracts: Vec<Contract>,
+    /// Files and folders the worker must not change.
+    #[serde(default)]
+    pub do_not_change: Vec<String>,
+    /// What sort of work this is.
+    #[serde(default)]
+    pub kind: CardKind,
+    /// The epic this card belongs to, if any.
+    #[serde(default)]
+    pub epic: Option<String>,
+    /// Where the card's tests go. QA writes them before the code, and the coder
+    /// can't change them.
+    #[serde(default)]
+    pub frozen_tests: Vec<String>,
+    /// For background work: the position in `[backlog] goals` this card serves.
+    #[serde(default)]
+    pub backlog_goal: Option<usize>,
 }
 
 /// Why a card was rejected.
@@ -106,6 +195,19 @@ pub enum CardError {
     /// The card lists itself as a dependency.
     #[error("card `{0}` depends on itself")]
     SelfDependency(String),
+    /// A test path points outside the project.
+    #[error("card `{id}`: frozen test path `{path}` must be a relative path inside the project")]
+    BadTestPath {
+        /// Card id.
+        id: String,
+        /// The path.
+        path: String,
+    },
+    /// The epic can't be used as a file name.
+    #[error(
+        "epic `{0}` is invalid: use 1-{MAX_ID_LEN} ASCII letters, digits, `-` or `_`, starting with a letter or digit"
+    )]
+    BadEpic(String),
 }
 
 /// Whether `id` is safe to use in file and branch names.
@@ -141,6 +243,22 @@ impl TaskCard {
         if self.depends_on.contains(&self.id) {
             return Err(CardError::SelfDependency(self.id.clone()));
         }
+        let inside = |p: &str| {
+            let path = std::path::Path::new(p);
+            !p.trim().is_empty()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+        };
+        if let Some(path) = self.frozen_tests.iter().find(|p| !inside(p)) {
+            return Err(CardError::BadTestPath {
+                id: self.id.clone(),
+                path: path.clone(),
+            });
+        }
+        if let Some(epic) = self.epic.as_ref().filter(|e| !is_valid_id(e)) {
+            return Err(CardError::BadEpic(epic.clone()));
+        }
         Ok(())
     }
 }
@@ -164,6 +282,12 @@ mod tests {
             risk: Risk::Low,
             depends_on: vec![],
             target: None,
+            contracts: vec![],
+            do_not_change: vec![],
+            kind: CardKind::default(),
+            epic: None,
+            frozen_tests: vec![],
+            backlog_goal: None,
         }
     }
 
@@ -210,6 +334,38 @@ mod tests {
         let mut c = card();
         c.depends_on = vec![c.id.clone()];
         assert!(matches!(c.validate(), Err(CardError::SelfDependency(_))));
+    }
+
+    #[test]
+    fn a_bad_epic_is_rejected() {
+        let mut c = card();
+        c.epic = Some("../up".into());
+        assert!(matches!(c.validate(), Err(CardError::BadEpic(_))));
+        c.epic = Some("orders-api".into());
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn frozen_test_paths_must_stay_inside_the_project() {
+        for bad in ["../x.rs", "/etc/x", "", "a/../../b"] {
+            let mut c = card();
+            c.frozen_tests = vec![bad.into()];
+            assert!(
+                matches!(c.validate(), Err(CardError::BadTestPath { .. })),
+                "{bad:?}"
+            );
+        }
+        let mut c = card();
+        c.frozen_tests = vec!["tests/orders.rs".into(), "tests/data".into()];
+        assert!(c.validate().is_ok());
+    }
+
+    #[test]
+    fn old_cards_without_a_kind_still_load() {
+        let json = r#"{"id":"a","title":"t","goal":"g","acceptance":{"criteria":["x"]},"difficulty":"routine"}"#;
+        let c: TaskCard = serde_json::from_str(json).unwrap();
+        assert_eq!(c.kind, CardKind::Feature);
+        assert_eq!(c.epic, None);
     }
 
     #[test]

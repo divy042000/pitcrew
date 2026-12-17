@@ -1,0 +1,12 @@
+# Keeps the changelog and version current. It opens a release pull request for
+# you to read; nothing is published until you merge it and push a tag.
+[workspace]
+changelog_config = "cliff.toml"
+# Only the command-line program is released; the library crates are internal.
+publish = false
+git_release_enable = false
+git_tag_enable = false
+
+[[package]]
+name = "pitcrew"
+changelog_path = "CHANGELOG.md"

@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"[runners.codex]\\nvendor = \\\"acme\\\"\")"
+---
+pitcrew.toml: runners.codex.vendor can't be changed for a built-in CLI

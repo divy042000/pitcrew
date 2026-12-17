@@ -1,0 +1,8 @@
+[package]
+name = "todo-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keeps this demo out of pitcrew's own workspace.
+[workspace]

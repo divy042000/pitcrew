@@ -1,0 +1,5 @@
+---
+source: crates/pitcrew-core/src/config.rs
+expression: "error(\"[routing.difficulty]\\nroutine = [\\\"nobody\\\"]\")"
+---
+pitcrew.toml: routing.difficulty.routine names unknown runner `nobody`

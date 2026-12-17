@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ulid::Ulid;
 
+use crate::card::Risk;
 use crate::event::{ErrorCode, Usage};
+use crate::review::Review;
 
 /// Where a job is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -15,6 +17,8 @@ pub enum JobStatus {
     Queued,
     /// The worker is running.
     Running,
+    /// The worker hit a usage limit and will continue after it resets.
+    Paused,
     /// The worker finished and the acceptance commands passed.
     Succeeded,
     /// The worker or an acceptance command failed.
@@ -44,13 +48,15 @@ impl JobStatus {
     #[must_use]
     pub fn can_become(self, to: Self) -> bool {
         use JobStatus::{
-            Approved, Cancelled, Failed, Merged, Queued, Rejected, Running, Succeeded,
+            Approved, Cancelled, Failed, Merged, Paused, Queued, Rejected, Running, Succeeded,
         };
         matches!(
             (self, to),
-            (Queued, Running | Cancelled | Failed)
-                | (Running, Succeeded | Failed | Cancelled)
+            (Queued | Paused, Running | Cancelled | Failed)
+                | (Running, Succeeded | Failed | Cancelled | Paused)
                 | (Succeeded, Approved | Rejected)
+                // Only the founder may merge a change a reviewer rejected.
+                | (Rejected, Approved)
                 | (Approved, Merged)
         )
     }
@@ -61,6 +67,7 @@ impl JobStatus {
         match self {
             Self::Queued => "queued",
             Self::Running => "running",
+            Self::Paused => "paused",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -69,6 +76,19 @@ impl JobStatus {
             Self::Merged => "merged",
         }
     }
+}
+
+/// Why a job was started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Write the change the card asks for.
+    #[default]
+    Build,
+    /// Write the card's tests before the code.
+    Tests,
+    /// Review another job's change.
+    Review,
 }
 
 /// One attempt to run one card on one worker.
@@ -102,6 +122,39 @@ pub struct Job {
     pub error: Option<ErrorCode>,
     /// The worker's final message, or the failure detail.
     pub summary: Option<String>,
+    /// When a paused job will continue, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub resume_at_ms: Option<u64>,
+    /// Times a usage limit has paused it.
+    #[serde(default)]
+    pub pauses: u32,
+    /// How risky the finished change is.
+    #[serde(default)]
+    pub risk: Option<Risk>,
+    /// Why it was rated above low.
+    #[serde(default)]
+    pub risk_reasons: Vec<String>,
+    /// Why the job was started.
+    #[serde(default)]
+    pub purpose: Purpose,
+    /// The org-chart role it ran as, if it was given to a role.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// For a review job: the job whose change it reviews.
+    #[serde(default)]
+    pub reviews_job: Option<Ulid>,
+    /// Answers from reviewers of this job's change.
+    #[serde(default)]
+    pub reviews: Vec<Review>,
+    /// Why an earlier attempt at the card wasn't accepted, told to this one.
+    #[serde(default)]
+    pub feedback: Option<String>,
+    /// Why the founder rejected this change, if they did.
+    #[serde(default)]
+    pub rejected_because: Option<String>,
+    /// Set by a person who found, after the merge, that the change was wrong.
+    #[serde(default)]
+    pub flagged: Option<String>,
 }
 
 impl Job {
@@ -124,6 +177,17 @@ impl Job {
             usage: Usage::default(),
             error: None,
             summary: None,
+            resume_at_ms: None,
+            pauses: 0,
+            risk: None,
+            risk_reasons: Vec::new(),
+            purpose: Purpose::default(),
+            role: None,
+            reviews_job: None,
+            reviews: Vec::new(),
+            feedback: None,
+            rejected_because: None,
+            flagged: None,
         }
     }
 
@@ -168,6 +232,21 @@ mod tests {
             (JobStatus::Succeeded, JobStatus::Merged)
         );
         assert_eq!(job.status, JobStatus::Succeeded);
+    }
+
+    #[test]
+    fn a_rejected_change_can_still_be_approved_by_the_founder() {
+        let mut job = Job::new("C-1", "codex", 1);
+        for to in [
+            JobStatus::Running,
+            JobStatus::Succeeded,
+            JobStatus::Rejected,
+            JobStatus::Approved,
+            JobStatus::Merged,
+        ] {
+            job.transition(to).unwrap();
+        }
+        assert!(!JobStatus::Rejected.can_become(JobStatus::Merged));
     }
 
     #[test]

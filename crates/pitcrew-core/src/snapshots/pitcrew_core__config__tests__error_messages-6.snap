@@ -1,5 +1,5 @@
 ---
 source: crates/pitcrew-core/src/config.rs
-expression: "error(\"[routing.difficulty]\\nroutine = [\\\"nobody\\\"]\")"
+expression: "error(\"[runners.codex]\\nmax_parallel = 0\")"
 ---
-pitcrew.toml: routing.difficulty.routine names unknown runner `nobody`
+pitcrew.toml: runners.codex.max_parallel must be at least 1

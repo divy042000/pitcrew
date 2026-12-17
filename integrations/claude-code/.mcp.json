@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pitcrew": {
+      "command": "pitcrew",
+      "args": ["mcp"]
+    }
+  }
+}

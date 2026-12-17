@@ -1,5 +1,5 @@
 ---
 source: crates/pitcrew-core/src/config.rs
-expression: "error(\"[runners.codex]\\nmax_parallel = 0\")"
+expression: "error(\"[mcp]\\nwait_s = 400\")"
 ---
-pitcrew.toml: runners.codex.max_parallel must be at least 1
+pitcrew.toml: mcp.wait_s must be between 1 and 300, not 400

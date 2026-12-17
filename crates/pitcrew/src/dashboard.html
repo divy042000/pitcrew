@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pitcrew</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #8884; padding: .3rem .6rem; text-align: left; vertical-align: top; }
+  #state { opacity: .7; }
+  #map svg { max-width: 100%; height: auto; } #map text { font-size: 11px; fill: currentColor; }
+  #map rect { stroke: #8886; } #map line { stroke: #8888; }
+  .s-new rect { fill: #8883; } .s-queued rect, .s-running rect, .s-paused rect { fill: #4a90d955; }
+  .s-succeeded rect, .s-approved rect { fill: #e5a50a55; } .s-merged rect { fill: #2e9e5b66; }
+  .s-failed rect, .s-rejected rect, .s-cancelled rect { fill: #d9453d55; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } }
+</style>
+<h1>pitcrew</h1>
+<p><span id="state">loading…</span> <button id="pause" hidden></button> <span id="note"></span></p>
+<h2>Waiting for you</h2><table id="inbox"></table>
+<h2>Build map</h2><div id="map"></div>
+<h2>Jobs</h2><table id="jobs"></table>
+<h2>Workers</h2><table id="stats"></table>
+<h2>Organisation</h2><table id="org"></table>
+<details><summary>Edit the organisation</summary>
+  <p>Saving changes <code>pitcrew.toml</code>, which cancels the charter approval until you run
+  <code>pitcrew charter approve</code>.</p>
+  <textarea id="orgjson" rows="14" cols="80" spellcheck="false"></textarea><br>
+  <button id="orgsave">Save</button>
+</details>
+<script>
+const token = new URLSearchParams(location.search).get("token");
+function table(id, heads, rows) {
+  const t = document.getElementById(id);
+  t.textContent = "";
+  if (!rows.length) { t.insertRow().insertCell().textContent = "nothing yet"; return; }
+  const head = t.insertRow();
+  for (const h of heads) head.appendChild(document.createElement("th")).textContent = h;
+  // textContent only: card text and summaries come from models.
+  for (const row of rows) {
+    const tr = t.insertRow();
+    for (const v of row) {
+      const cell = tr.insertCell();
+      if (v && typeof v === "object" && v.buttons) {
+        for (const b of v.buttons) {
+          const button = cell.appendChild(document.createElement("button"));
+          button.textContent = b.label;
+          button.onclick = b.run;
+        }
+      } else cell.textContent = v ?? "-";
+    }
+  }
+}
+// Every change goes through a POST with the token in a header.
+async function post(path, body) {
+  const note = document.getElementById("note");
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  note.textContent = res.ok ? "" : await res.text();
+  refresh();
+}
+function decide(job, action) {
+  return () => {
+    if (action === "reject") {
+      const reason = prompt("Why? The worker is told on the next attempt.");
+      if (reason === null) return;
+      return post("/api/decide", { job_id: job, action, reason });
+    }
+    if (confirm("Merge this change into your branch?")) return post("/api/decide", { job_id: job, action });
+  };
+}
+// Columns are epics, rows are how deep a card sits in the dependency chain.
+function drawMap(cards) {
+  const holder = document.getElementById("map");
+  holder.textContent = "";
+  if (!cards.length) { holder.textContent = "no cards yet"; return; }
+  const byId = new Map(cards.map(c => [c.id, c]));
+  const depth = new Map();
+  const find = (c, seen) => {
+    if (depth.has(c.id)) return depth.get(c.id);
+    if (seen.has(c.id)) return 0;          // a loop in the plan: don't follow it
+    seen.add(c.id);
+    const d = Math.max(-1, ...c.depends_on.filter(x => byId.has(x)).map(x => find(byId.get(x), seen))) + 1;
+    depth.set(c.id, d);
+    return d;
+  };
+  cards.forEach(c => find(c, new Set()));
+  const epics = [...new Set(cards.map(c => c.epic ?? "(no epic)"))];
+  const W = 150, H = 44, GX = 30, GY = 26, TOP = 22;
+  const rows = Math.max(...depth.values()) + 1;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${epics.length * (W + GX)} ${TOP + rows * (H + GY)}`);
+  const slot = new Map();
+  epics.forEach((e, i) => {
+    const t = document.createElementNS(ns, "text");
+    t.setAttribute("x", i * (W + GX)); t.setAttribute("y", 12);
+    t.textContent = e; svg.appendChild(t);
+  });
+  for (const c of cards) {
+    const col = epics.indexOf(c.epic ?? "(no epic)"), row = depth.get(c.id);
+    slot.set(c.id, { x: col * (W + GX), y: TOP + row * (H + GY) });
+  }
+  for (const c of cards) for (const d of c.depends_on) {
+    const a = slot.get(d), b = slot.get(c.id);
+    if (!a) continue;
+    const l = document.createElementNS(ns, "line");
+    l.setAttribute("x1", a.x + W / 2); l.setAttribute("y1", a.y + H);
+    l.setAttribute("x2", b.x + W / 2); l.setAttribute("y2", b.y);
+    svg.appendChild(l);
+  }
+  for (const c of cards) {
+    const p = slot.get(c.id);
+    const g = document.createElementNS(ns, "g");
+    g.setAttribute("class", "s-" + c.status);
+    const r = document.createElementNS(ns, "rect");
+    for (const [k, v] of [["x", p.x], ["y", p.y], ["width", W], ["height", H], ["rx", 5]]) r.setAttribute(k, v);
+    g.appendChild(r);
+    const t1 = document.createElementNS(ns, "text");
+    t1.setAttribute("x", p.x + 6); t1.setAttribute("y", p.y + 17);
+    t1.textContent = c.id + " · " + c.status;
+    const t2 = document.createElementNS(ns, "text");
+    t2.setAttribute("x", p.x + 6); t2.setAttribute("y", p.y + 33);
+    t2.textContent = c.title.length > 24 ? c.title.slice(0, 23) + "…" : c.title;
+    g.append(t1, t2);
+    svg.appendChild(g);
+  }
+  holder.appendChild(svg);
+}
+let orgDirty = false;
+document.getElementById("orgjson").oninput = () => { orgDirty = true; };
+document.getElementById("orgsave").onclick = async () => {
+  const note = document.getElementById("note");
+  let org;
+  try { org = JSON.parse(document.getElementById("orgjson").value); }
+  catch (e) { note.textContent = "That isn't valid JSON: " + e.message; return; }
+  const res = await fetch("/api/org", {
+    method: "POST",
+    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
+    body: JSON.stringify(org),
+  });
+  note.textContent = res.ok ? "Saved. Run `pitcrew charter approve` to approve it again." : await res.text();
+  if (res.ok) orgDirty = false;
+  refresh();
+};
+async function refresh() {
+  const status = document.getElementById("state");
+  try {
+    const res = await fetch("/api/state", { headers: { "x-pitcrew-token": token } });
+    if (!res.ok) throw new Error(res.status);
+    const s = await res.json();
+    status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
+    drawMap(s.cards);
+    const toggle = document.getElementById("pause");
+    toggle.hidden = false;
+    toggle.textContent = s.paused ? "Resume" : "Pause";
+    toggle.onclick = () => post("/api/pause", { paused: !s.paused });
+    table("inbox", ["Job", "Card", "Worker", "Risk", "Check", ""],
+      s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; "),
+        { buttons: [{ label: "Merge", run: decide(j.id, "apply") }, { label: "Reject", run: decide(j.id, "reject") }] }]));
+    table("jobs", ["Card", "Worker", "Try", "Status", "Note"],
+      s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.status, j.note]));
+    table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
+      s.stats.map(r => [r.cli, r.model, r.difficulty, r.attempts, r.passed, r.accepted, r.tokens_per_accepted]));
+    if (!orgDirty) document.getElementById("orgjson").value = JSON.stringify(s.org, null, 2);
+    table("org", ["Role", "Kind", "Staff", "Reports to"],
+      Object.entries(s.org).map(([name, r]) => [name, r.kind, r.staff.join(", "), r.reports_to]));
+  } catch (e) {
+    status.textContent = "Can't reach pitcrew: " + e.message;
+  }
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</html>

@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::card::Difficulty;
+use crate::card::{CardKind, Difficulty};
 use crate::event::Permission;
+use crate::org::Role;
 
 /// The configuration format this version understands.
 pub const CONFIG_VERSION: u32 = 1;
@@ -17,6 +18,17 @@ pub const BUILT_IN_CLIS: [&str; 3] = ["claude", "codex", "agy"];
 
 /// Route entry meaning "the hub keeps this work".
 pub const HUB_ROUTE: &str = "hub";
+
+/// The company behind a built-in CLI.
+#[must_use]
+pub fn built_in_vendor(cli: &str) -> Option<&'static str> {
+    match cli {
+        "claude" => Some("anthropic"),
+        "codex" => Some("openai"),
+        "agy" => Some("google"),
+        _ => None,
+    }
+}
 
 /// Settings for one worker CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -33,6 +45,10 @@ pub struct RunnerConfig {
     /// Command for a runner that isn't built in.
     #[serde(default)]
     pub command: Option<Vec<String>>,
+    /// Company behind a runner that isn't built in, such as `"mistral"`. Used to
+    /// keep approvals independent.
+    #[serde(default)]
+    pub vendor: Option<String>,
 }
 
 fn default_parallel() -> u32 {
@@ -46,6 +62,7 @@ impl Default for RunnerConfig {
             path: None,
             max_parallel: default_parallel(),
             command: None,
+            vendor: None,
         }
     }
 }
@@ -95,6 +112,11 @@ pub struct Routing {
     /// Which workers to try, in order, for each difficulty.
     #[serde(default)]
     pub difficulty: BTreeMap<String, RouteList>,
+    /// Choose among a role's available staff by how each has done on earlier
+    /// cards, instead of taking the first listed. Off until it has been measured
+    /// to help.
+    #[serde(default)]
+    pub learned: bool,
 }
 
 /// A single route (`"hub"`) or an ordered list of choices.
@@ -127,6 +149,226 @@ impl Default for Routing {
         Self {
             reviewer: default_reviewer(),
             difficulty: BTreeMap::new(),
+            learned: false,
+        }
+    }
+}
+
+/// What pitcrew may run to check a worker's change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Verify {
+    /// How allowed commands start, for example `"cargo test"`. Empty allows none.
+    #[serde(default)]
+    pub allow: Vec<String>,
+    /// Formatter check run on every change, such as `"cargo fmt --check"`.
+    #[serde(default)]
+    pub fmt: Option<String>,
+    /// Linter run on every change, after the formatter.
+    #[serde(default)]
+    pub lint: Option<String>,
+    /// The whole test suite. When set, a change is merged only if it passes on
+    /// the merged result.
+    #[serde(default)]
+    pub full: Option<String>,
+}
+
+/// How much an agent may do on its own for one kind of card.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Autonomy {
+    /// Proposals only: agents may plan the work but not start it.
+    L0,
+    /// Agents do the work; every change waits for approval.
+    #[default]
+    L1,
+    /// Low-risk changes are merged without waiting, once the charter is approved.
+    L2,
+}
+
+/// What only a person may change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Charter {
+    /// Files and folders whose changes always need you, such as `"docs/legal"`.
+    #[serde(default)]
+    pub protected: Vec<String>,
+    /// Autonomy by kind of card. A kind that isn't listed is `L1`.
+    #[serde(default)]
+    pub autonomy: BTreeMap<CardKind, Autonomy>,
+    /// Weekly token allowance by worker, used to keep work inside what you want spent.
+    #[serde(default)]
+    pub weekly_tokens: BTreeMap<String, u64>,
+}
+
+impl Charter {
+    /// The autonomy level for `kind`.
+    #[must_use]
+    pub fn autonomy_of(&self, kind: CardKind) -> Autonomy {
+        self.autonomy.get(&kind).copied().unwrap_or_default()
+    }
+}
+
+/// Largest `[mcp] wait_s`: a hub that waits longer than this on one call is
+/// likely to time the call out.
+pub const MAX_WAIT_S: u64 = 300;
+
+/// How pitcrew answers the hub's tool calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct McpSettings {
+    /// Seconds `job_wait` blocks at most, 1 to 300. Keep it below the time your
+    /// hub allows a tool call to take.
+    #[serde(default = "default_wait_s")]
+    pub wait_s: u64,
+}
+
+fn default_wait_s() -> u64 {
+    50
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            wait_s: default_wait_s(),
+        }
+    }
+}
+
+/// How the scheduler shares workers between epics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Scheduler {
+    /// Most cards of one epic running at once, so no epic takes every worker.
+    /// 0 means no limit.
+    #[serde(default = "default_per_epic")]
+    pub per_epic: usize,
+}
+
+fn default_per_epic() -> usize {
+    2
+}
+
+impl Default for Scheduler {
+    fn default() -> Self {
+        Self {
+            per_epic: default_per_epic(),
+        }
+    }
+}
+
+/// Background work: low-risk goals worked on only when a CLI would otherwise
+/// waste its allowance. Off unless turned on here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Backlog {
+    /// Allow background work at all.
+    #[serde(default)]
+    pub enabled: bool,
+    /// What background work may aim at, such as "raise test coverage". A backlog
+    /// card names one by its position.
+    #[serde(default)]
+    pub goals: Vec<String>,
+    /// The share of a window's allowance held back for your own work.
+    #[serde(default = "default_reserve")]
+    pub reserve: f64,
+    /// Stop starting background work while this many of its changes wait for you.
+    #[serde(default = "default_max_unreviewed")]
+    pub max_unreviewed: usize,
+    /// Background changes you haven't looked at in this many days are dropped.
+    #[serde(default = "default_stale_days")]
+    pub stale_days: u64,
+    /// Minutes the hub must have been unused before background work starts.
+    #[serde(default = "default_quiet_minutes")]
+    pub quiet_minutes: u64,
+    /// Only start background work this close to a window's reset.
+    #[serde(default = "default_reset_within")]
+    pub reset_within_minutes: u64,
+    /// The most tokens of background work per CLI per day. A CLI not listed gets none.
+    #[serde(default)]
+    pub daily_tokens: BTreeMap<String, u64>,
+}
+
+fn default_reserve() -> f64 {
+    0.3
+}
+fn default_max_unreviewed() -> usize {
+    10
+}
+fn default_stale_days() -> u64 {
+    7
+}
+fn default_quiet_minutes() -> u64 {
+    20
+}
+fn default_reset_within() -> u64 {
+    60
+}
+
+impl Default for Backlog {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            goals: Vec::new(),
+            reserve: default_reserve(),
+            max_unreviewed: default_max_unreviewed(),
+            stale_days: default_stale_days(),
+            quiet_minutes: default_quiet_minutes(),
+            reset_within_minutes: default_reset_within(),
+            daily_tokens: BTreeMap::new(),
+        }
+    }
+}
+
+/// How usage windows are counted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct UsageSettings {
+    /// Hours in a usage window.
+    #[serde(default = "default_window_hours")]
+    pub window_hours: u64,
+    /// How much a model's tokens count for, by `"cli:model"`. 1.0 when absent.
+    #[serde(default)]
+    pub weights: BTreeMap<String, f64>,
+}
+
+fn default_window_hours() -> u64 {
+    5
+}
+
+impl Default for UsageSettings {
+    fn default() -> Self {
+        Self {
+            window_hours: default_window_hours(),
+            weights: BTreeMap::new(),
+        }
+    }
+}
+
+/// Settings for the shared brain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BrainSettings {
+    /// Give each worker a context bundle (conventions, the card's references,
+    /// interfaces, summaries and search hits) within a token budget. Off until it
+    /// has been measured to help.
+    #[serde(default)]
+    pub bundle: bool,
+    /// The most tokens of context in a bundle.
+    #[serde(default = "default_budget")]
+    pub budget_tokens: usize,
+    /// Cards that name this many files or fewer get a worktree holding only the
+    /// folders those files are in. 0 turns it off. If a check then reports a
+    /// missing file, the worktree is widened to everything and the checks rerun.
+    #[serde(default)]
+    pub sparse_max_files: usize,
+}
+
+fn default_budget() -> usize {
+    8_000
+}
+
+impl Default for BrainSettings {
+    fn default() -> Self {
+        Self {
+            bundle: false,
+            budget_tokens: default_budget(),
+            sparse_max_files: 0,
         }
     }
 }
@@ -140,7 +382,7 @@ pub struct Logs {
 }
 
 /// The contents of `pitcrew.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
     /// Format version.
     #[serde(default = "default_version")]
@@ -160,6 +402,31 @@ pub struct Config {
     /// Log settings.
     #[serde(default)]
     pub logs: Logs,
+    /// Shared brain settings.
+    #[serde(default)]
+    pub brain: BrainSettings,
+    /// How usage windows are counted.
+    #[serde(default)]
+    pub usage: UsageSettings,
+    /// Background work.
+    #[serde(default)]
+    pub backlog: Backlog,
+    /// How the scheduler shares workers.
+    #[serde(default)]
+    pub scheduler: Scheduler,
+    /// How pitcrew answers the hub's tool calls.
+    #[serde(default)]
+    pub mcp: McpSettings,
+
+    /// Commands pitcrew may run.
+    #[serde(default)]
+    pub verify: Verify,
+    /// What only a person may change.
+    #[serde(default)]
+    pub charter: Charter,
+    /// Roles by name, each staffed with CLIs and models.
+    #[serde(default)]
+    pub org: BTreeMap<String, Role>,
 }
 
 fn default_version() -> u32 {
@@ -179,6 +446,14 @@ impl Default for Config {
             permissions: Permissions::default(),
             routing: Routing::default(),
             logs: Logs::default(),
+            brain: BrainSettings::default(),
+            usage: UsageSettings::default(),
+            backlog: Backlog::default(),
+            scheduler: Scheduler::default(),
+            mcp: McpSettings::default(),
+            verify: Verify::default(),
+            charter: Charter::default(),
+            org: BTreeMap::new(),
         }
     }
 }
@@ -213,7 +488,21 @@ impl Config {
             warnings.push(format!("unknown setting `{path}` is ignored"));
         })?;
         config.validate()?;
+        warnings.extend(config.check_org()?);
         Ok(LoadedConfig { config, warnings })
+    }
+
+    /// The vendor of a runner: the built-in one, else `runners.<name>.vendor`,
+    /// else the runner's own name.
+    #[must_use]
+    pub fn vendor(&self, cli: &str) -> String {
+        if let Some(vendor) = built_in_vendor(cli) {
+            return vendor.to_string();
+        }
+        self.runners
+            .get(cli)
+            .and_then(|r| r.vendor.clone())
+            .unwrap_or_else(|| cli.to_string())
     }
 
     /// The settings for `name`, with defaults filled in.
@@ -257,12 +546,25 @@ impl Config {
         }
     }
 
+    fn check_org(&self) -> Result<Vec<String>, ConfigError> {
+        let known = |cli: &str| BUILT_IN_CLIS.contains(&cli) || self.runners.contains_key(cli);
+        // Claude as a worker is opt-in, whichever CLI is the hub.
+        let works = |cli: &str| self.runner(cli).enabled == Some(true);
+        crate::org::check(&self.org, known, works).map_err(ConfigError::Invalid)
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |m: String| Err(ConfigError::Invalid(m));
         if self.config_version != CONFIG_VERSION {
             return invalid(format!(
                 "config_version {} is not supported; this pitcrew reads version {CONFIG_VERSION}",
                 self.config_version
+            ));
+        }
+        if !(1..=MAX_WAIT_S).contains(&self.mcp.wait_s) {
+            return invalid(format!(
+                "mcp.wait_s must be between 1 and {MAX_WAIT_S}, not {}",
+                self.mcp.wait_s
             ));
         }
         if !BUILT_IN_CLIS.contains(&self.hub.as_str()) {
@@ -278,12 +580,30 @@ impl Config {
             if runner.max_parallel == 0 {
                 return invalid(format!("runners.{name}.max_parallel must be at least 1"));
             }
+            if runner.vendor.is_some() && BUILT_IN_CLIS.contains(&name.as_str()) {
+                return invalid(format!(
+                    "runners.{name}.vendor can't be changed for a built-in CLI"
+                ));
+            }
             if !BUILT_IN_CLIS.contains(&name.as_str())
                 && runner.command.as_ref().is_none_or(Vec::is_empty)
             {
                 return invalid(format!(
                     "runners.{name} isn't built in, so it needs `command = [...]`"
                 ));
+            }
+        }
+        let allow = self.verify.allow.iter().map(|c| ("allow", c));
+        let checks = [
+            ("fmt", &self.verify.fmt),
+            ("lint", &self.verify.lint),
+            ("full", &self.verify.full),
+        ]
+        .into_iter()
+        .filter_map(|(key, c)| c.as_ref().map(|c| (key, c)));
+        for (key, command) in allow.chain(checks) {
+            if let Err(e) = crate::verify::words(command) {
+                return invalid(format!("verify.{key}: {e}"));
             }
         }
         for (key, list) in &self.routing.difficulty {
@@ -353,6 +673,49 @@ mod tests {
     }
 
     #[test]
+    fn an_org_chart_is_read_and_checked() {
+        let org = "[org.cto]\nkind = \"principal\"\nstaff = [\"claude:opus\"]\n\
+                   [org.lead]\nkind = \"lead\"\nstaff = [\"codex:mid\"]\nreports_to = \"cto\"\n\
+                   [org.sde1]\nkind = \"engineer\"\nstaff = [\"agy:flash\"]\nreports_to = \"lead\"\n";
+        let loaded = Config::from_toml(org).unwrap();
+        assert_eq!(loaded.config.org.len(), 3);
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+        let bad = org.replace("agy:flash", "claude:haiku");
+        assert!(error(&bad).contains("turn it on"));
+    }
+
+    #[test]
+    fn autonomy_defaults_to_l1_and_reads_each_kind() {
+        let c = Config::from_toml("[charter.autonomy]\ntests = \"L2\"\ndocs = \"L0\"")
+            .unwrap()
+            .config
+            .charter;
+        assert_eq!(c.autonomy_of(CardKind::Tests), Autonomy::L2);
+        assert_eq!(c.autonomy_of(CardKind::Docs), Autonomy::L0);
+        assert_eq!(c.autonomy_of(CardKind::Feature), Autonomy::L1);
+        let weekly = Config::from_toml("[charter.weekly_tokens]\ncodex = 5000000")
+            .unwrap()
+            .config;
+        assert_eq!(weekly.charter.weekly_tokens["codex"], 5_000_000);
+        assert!(Config::from_toml("[charter.autonomy]\ntests = \"L9\"").is_err());
+    }
+
+    #[test]
+    fn vendors_are_known_for_built_ins_and_configurable() {
+        let c = Config::from_toml(
+            "[runners.mine]\ncommand = [\"x\"]\nvendor = \"acme\"\n[runners.other]\ncommand = [\"y\"]",
+        )
+        .unwrap()
+        .config;
+        assert_eq!(c.vendor("claude"), "anthropic");
+        assert_eq!(c.vendor("codex"), "openai");
+        assert_eq!(c.vendor("agy"), "google");
+        assert_eq!(c.vendor("mine"), "acme");
+        assert_eq!(c.vendor("other"), "other");
+        insta::assert_snapshot!(error("[runners.codex]\nvendor = \"acme\""));
+    }
+
+    #[test]
     fn unknown_keys_warn_and_do_not_fail() {
         let loaded = Config::from_toml("colour = 1\n[logs]\nfuture = true").unwrap();
         assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
@@ -362,10 +725,13 @@ mod tests {
     fn error_messages() {
         insta::assert_snapshot!(error("hub = \"vim\""));
         insta::assert_snapshot!(error("config_version = 9"));
+        insta::assert_snapshot!(error("[mcp]\nwait_s = 0"));
+        insta::assert_snapshot!(error("[mcp]\nwait_s = 400"));
         insta::assert_snapshot!(error("[permissions]\ndefault = \"full\""));
         insta::assert_snapshot!(error("[runners.codex]\nmax_parallel = 0"));
         insta::assert_snapshot!(error("[runners.mine]\nenabled = true"));
         insta::assert_snapshot!(error("[routing.difficulty]\nroutine = [\"nobody\"]"));
+        insta::assert_snapshot!(error("[verify]\nallow = [\"cargo test && ls\"]"));
         assert!(error("hub = ").contains("line 1"));
     }
 }
