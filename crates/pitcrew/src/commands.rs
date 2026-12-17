@@ -92,7 +92,7 @@ fn connect_command(hub: &str) -> &'static str {
 }
 
 /// Sets up pitcrew in a repository. Safe to run again.
-pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
+pub fn init(dir: &Path, hub: Option<&str>, background: bool, out: &mut impl Write) -> Result<()> {
     let repo = Repo::discover(dir)?;
     let root = repo.root();
     for sub in ["cards", "decisions", "notes"] {
@@ -109,18 +109,32 @@ pub fn init(dir: &Path, hub: Option<&str>, out: &mut impl Write) -> Result<()> {
                 list
             });
         let close = if allow.is_empty() { "]" } else { "\n]" };
-        let text = format!(
+        let mut text = format!(
             "config_version = 1\nhub = \"{hub}\"\n\n\
              [verify]\n\
              # Commands pitcrew may run to check a worker's change, by how they start.\n\
              # They run without a sandbox. An empty list allows none.\n\
              allow = [{allow}{close}\n"
         );
+        if background {
+            text.push_str(
+                "\n[backlog]\n\
+                 # Low-risk work for usage that would otherwise go unused. Add goals and a\n\
+                 # daily token budget per CLI (daily_tokens = {{ codex = 200000 }}) to start it.\n\
+                 enabled = true\n",
+            );
+        }
         Config::from_toml(&text)?;
         fs::write(&config_path, text)?;
         writeln!(out, "wrote {CONFIG_FILE}")?;
     }
     let config = open(root)?.1.config;
+    if background && !config.backlog.enabled {
+        writeln!(
+            out,
+            "note: {CONFIG_FILE} already exists; add `[backlog] enabled = true` to allow background work"
+        )?;
+    }
     if let Some(wanted) = hub.filter(|h| *h != config.hub) {
         writeln!(
             out,
@@ -627,6 +641,28 @@ pub fn gc(dir: &Path, days: u64, out: &mut impl Write) -> Result<()> {
     }
     writeln!(out, "{} worktree(s) removed", removed.len())?;
     Ok(())
+}
+
+/// Asks whether to allow background work, when pitcrew is set up by hand in a
+/// terminal for the first time. Never asks in a script or when set up already.
+#[must_use]
+pub fn ask_background(dir: &Path) -> bool {
+    use std::io::IsTerminal;
+    let Ok(repo) = Repo::discover(dir) else {
+        return false;
+    };
+    if repo.root().join(CONFIG_FILE).exists() || !std::io::stdin().is_terminal() {
+        return false;
+    }
+    let mut stdout = std::io::stdout();
+    let _ = write!(
+        stdout,
+        "Enable background work (low-risk tasks when usage would go unused)? [y/N] "
+    );
+    let _ = stdout.flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).is_ok()
+        && matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 /// The instruction files each CLI reads at the root of a project.

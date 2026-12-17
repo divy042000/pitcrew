@@ -168,6 +168,9 @@ pub struct TaskCard {
     /// can't change them.
     #[serde(default)]
     pub frozen_tests: Vec<String>,
+    /// For background work: the position in `[backlog] goals` this card serves.
+    #[serde(default)]
+    pub backlog_goal: Option<usize>,
 }
 
 /// Why a card was rejected.
@@ -284,6 +287,7 @@ mod tests {
             kind: CardKind::default(),
             epic: None,
             frozen_tests: vec![],
+            backlog_goal: None,
         }
     }
 

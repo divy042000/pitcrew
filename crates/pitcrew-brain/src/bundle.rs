@@ -117,6 +117,7 @@ mod tests {
             kind: CardKind::Feature,
             epic: None,
             frozen_tests: vec![],
+            backlog_goal: None,
         }
     }
 

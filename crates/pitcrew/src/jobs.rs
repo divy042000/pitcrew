@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
+use pitcrew_core::backlog::{Facts, backlog_may_start};
 use pitcrew_core::ledger::{escalation_rate, expected_tokens};
 use pitcrew_core::org::{RoleKind, assign, entry_levels};
 use pitcrew_core::quota::{Window, weigh};
@@ -15,8 +17,8 @@ use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
 use pitcrew_core::{
-    Autonomy, Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Purpose, Review,
-    Risk, TaskCard, Usage,
+    Autonomy, CardKind, Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Purpose,
+    Review, Risk, TaskCard, Usage,
 };
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
 use pitcrew_runners::probe::find_program;
@@ -224,6 +226,9 @@ pub struct JobManager {
     limited: Mutex<HashMap<String, u64>>,
     /// Held while a usage window is read, changed and saved.
     windows: Mutex<()>,
+    /// When the hub last called a tool, in milliseconds. Background work waits
+    /// for it to have been quiet.
+    hub_seen_ms: AtomicU64,
     /// The charter as it was when this process started. Autonomy only counts
     /// while the approved charter is still exactly this one.
     charter: Option<String>,
@@ -262,6 +267,7 @@ impl JobManager {
             active: Mutex::default(),
             limited: Mutex::default(),
             windows: Mutex::default(),
+            hub_seen_ms: AtomicU64::new(now_ms()),
             charter,
         }))
     }
@@ -798,6 +804,9 @@ impl JobManager {
     /// Starts every queued card that is ready. Returns how many were started.
     pub fn tick(self: &Arc<Self>) -> Result<usize, JobError> {
         let now = now_ms();
+        if self.config.backlog.enabled {
+            self.expire_backlog(now)?;
+        }
         let mut started = 0;
         for (card_id, role) in self.store.queued()? {
             let Ok(card) = self.card(&card_id) else {
@@ -811,7 +820,13 @@ impl JobManager {
                 .unwrap_or(DEFAULT_CARD_TOKENS);
             // A card that costs more than u32::MAX tokens is as unaffordable as that.
             let cost = f64::from(u32::try_from(tokens).unwrap_or(u32::MAX));
-            let room = |cli: &str| self.has_room(cli, cost, now);
+            let room = |cli: &str| {
+                if card.backlog_goal.is_some() {
+                    self.backlog_ok(cli, cost, now)
+                } else {
+                    self.has_room(cli, cost, now)
+                }
+            };
             match self.delegate_role_if(&card_id, &role, &room) {
                 Ok(_) => {
                     self.store.dequeue(&card_id)?;
@@ -826,6 +841,102 @@ impl JobManager {
             }
         }
         Ok(started)
+    }
+
+    /// Notes that the hub is in use, so background work waits.
+    pub fn hub_called(&self) {
+        self.hub_seen_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// Whether background work may start on `cli` now.
+    fn backlog_ok(&self, cli: &str, cost: f64, now: u64) -> bool {
+        let backlog = &self.config.backlog;
+        let window = self.store.get_window(cli).ok().flatten().map(|mut w| {
+            w.roll(now);
+            w
+        });
+        let day_ago = now.saturating_sub(86_400_000);
+        let is_backlog = |id: &str| self.card(id).is_ok_and(|c| c.backlog_goal.is_some());
+        let tokens_today = self
+            .store
+            .ledger()
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e.cli == cli && e.ended_ms >= day_ago && is_backlog(&e.card_id))
+            .filter_map(LedgerEntry::tokens)
+            .sum();
+        let jobs = self.store.list(&JobFilter::default()).unwrap_or_default();
+        let unreviewed = crate::inbox::waiting(&jobs)
+            .iter()
+            .filter(|j| is_backlog(&j.card_id))
+            .count();
+        let facts = Facts {
+            quiet_ms: now.saturating_sub(self.hub_seen_ms.load(Ordering::Relaxed)),
+            resets_in_ms: window.as_ref().map(|w| w.ends_ms().saturating_sub(now)),
+            has_room: window
+                .as_ref()
+                .is_none_or(|w| w.may_start(cost, WINDOW_MARGIN, backlog.reserve)),
+            tokens_today,
+            unreviewed,
+        };
+        backlog_may_start(backlog, cli, &facts).is_ok()
+    }
+
+    /// Queues a background card for `role`. Refused unless background work is
+    /// on, the card is low-risk tests, docs or refactoring work, and it names
+    /// one of the goals in `[backlog]`.
+    pub fn backlog_add(&self, card: &TaskCard, role: &str) -> Result<(), JobError> {
+        let backlog = &self.config.backlog;
+        if !backlog.enabled {
+            return Err(JobError::State(
+                "background work is off; set `[backlog] enabled = true` to allow it".into(),
+            ));
+        }
+        if !matches!(
+            card.kind,
+            CardKind::Tests | CardKind::Docs | CardKind::Refactor
+        ) {
+            return Err(JobError::Card(
+                "background cards must be of kind tests, docs or refactor".into(),
+            ));
+        }
+        if card.risk != Risk::Low {
+            return Err(JobError::Card("background cards must be low risk".into()));
+        }
+        match card.backlog_goal {
+            Some(goal) if goal < backlog.goals.len() => {}
+            _ => {
+                return Err(JobError::Card(
+                    "a background card must set `backlog_goal` to a position in `[backlog] goals`"
+                        .into(),
+                ));
+            }
+        }
+        self.create_card(card)?;
+        self.submit(std::slice::from_ref(&card.id), role)
+    }
+
+    /// Drops background changes nobody looked at for `stale_days`. Their
+    /// worktrees go with the next `pitcrew gc`.
+    fn expire_backlog(&self, now: u64) -> Result<(), JobError> {
+        let cutoff = now.saturating_sub(self.config.backlog.stale_days.saturating_mul(86_400_000));
+        let filter = JobFilter {
+            card_id: None,
+            status: Some(JobStatus::Succeeded),
+        };
+        for job in self.store.list(&filter)? {
+            let old = job.ended_ms.is_some_and(|t| t < cutoff);
+            let background = self
+                .card(&job.card_id)
+                .is_ok_and(|c| c.backlog_goal.is_some());
+            if old && background && job.purpose == Purpose::Build {
+                let job = self
+                    .store
+                    .update(job.id, |j| j.status = JobStatus::Rejected)?;
+                self.note(&job, "backlog_stale", json!({"card": job.card_id}))?;
+            }
+        }
+        Ok(())
     }
 
     /// Whether `cli` has room in its usage window for `cost` more tokens.
@@ -1427,7 +1538,9 @@ impl JobManager {
     /// trusts this kind of work and the change is low risk. Never an error: a
     /// change that isn't merged just waits in the inbox.
     async fn auto_merge(&self, id: Ulid, card: &TaskCard) {
-        if self.config.charter.autonomy_of(card.kind) != Autonomy::L2 {
+        // Background work always waits for the founder.
+        if card.backlog_goal.is_some() || self.config.charter.autonomy_of(card.kind) != Autonomy::L2
+        {
             return;
         }
         let root = self.repo.root();

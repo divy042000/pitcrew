@@ -107,6 +107,15 @@ pub struct SubmitArgs {
     pub role: String,
 }
 
+/// Arguments for `backlog_add`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BacklogArgs {
+    /// The card: low risk, kind tests, docs or refactor, with `backlog_goal` set.
+    pub card: TaskCard,
+    /// The role that does it, from `[org]`.
+    pub role: String,
+}
+
 /// Arguments for `job_list`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListArgs {
@@ -160,6 +169,7 @@ impl HubServer {
         description = "Save a task card in the project brain. Keep cards small and give real acceptance commands; pitcrew runs them on this machine, without a shell, and only if `[verify] allow` in pitcrew.toml lists how they start."
     )]
     async fn card_create(&self, Parameters(card): Parameters<TaskCard>) -> Reply {
+        self.jobs.hub_called();
         reply(
             self.jobs
                 .create_card(&card)
@@ -171,6 +181,7 @@ impl HubServer {
         description = "Queue many saved cards for a role from [org] in one call. pitcrew starts each as soon as the cards it depends_on are merged and the CLI has room in its usage window, so you needn't wait between them. Returns at once."
     )]
     async fn plan_submit(&self, Parameters(a): Parameters<SubmitArgs>) -> Reply {
+        self.jobs.hub_called();
         reply(
             self.jobs
                 .submit(&a.card_ids, &a.role)
@@ -179,9 +190,22 @@ impl HubServer {
     }
 
     #[tool(
+        description = "Queue a low-risk card of kind tests, docs or refactor as background work. Only when [backlog] enabled is on, and the card's backlog_goal must be a position in [backlog] goals. It starts only when the hub has been quiet, the CLI's usage window is about to reset and allowance would otherwise go unused. Its result always waits for the founder."
+    )]
+    async fn backlog_add(&self, Parameters(a): Parameters<BacklogArgs>) -> Reply {
+        self.jobs.hub_called();
+        reply(
+            self.jobs
+                .backlog_add(&a.card, &a.role)
+                .map(|()| json!({"queued": a.card.id})),
+        )
+    }
+
+    #[tool(
         description = "Give a saved card to a worker CLI, or to a role from [org] (pitcrew picks the worker and moves up the engineer ladder after repeated failures). Returns at once with a job_id. To retry after a rejected or failed attempt, pass that job as retry_of; the worker is told why it was not accepted."
     )]
     async fn delegate(&self, Parameters(a): Parameters<DelegateArgs>) -> Reply {
+        self.jobs.hub_called();
         let started = match (&a.cli, &a.role, &a.retry_of) {
             (Some(cli), None, None) => self.jobs.delegate(&a.card_id, cli, a.model),
             (Some(cli), None, Some(earlier)) => job_id(earlier).and_then(|id| {
@@ -211,6 +235,7 @@ impl HubServer {
         description = "Ask a worker to write a card's tests, at the card's frozen_tests paths, before any code exists. Returns a job_id. Merge the tests with job_apply, then delegate the card itself; the coder can't change those tests."
     )]
     async fn write_tests(&self, Parameters(a): Parameters<TestsArgs>) -> Reply {
+        self.jobs.hub_called();
         reply(
             self.jobs.write_tests(&a.card_id, &a.cli, a.model).map(
                 |j| json!({"job_id": j.id, "cli": j.cli, "model": j.model, "status": j.status}),
@@ -222,6 +247,7 @@ impl HubServer {
         description = "Ask a worker from a different vendor to review a finished job's change. Returns a review job_id; wait for it with job_wait, then read the verdict in job_result of the reviewed job."
     )]
     async fn review(&self, Parameters(a): Parameters<ReviewArgs>) -> Reply {
+        self.jobs.hub_called();
         let started = match job_id(&a.job_id) {
             Ok(id) => self.jobs.review(id, &a.cli, a.model),
             Err(e) => Err(e),
@@ -233,6 +259,7 @@ impl HubServer {
         description = "Wait until a job ends, pauses at a usage limit, or timeout_s passes (at most 50), and return its status. A paused job continues by itself; give it other work meanwhile."
     )]
     async fn job_wait(&self, Parameters(a): Parameters<WaitArgs>) -> Reply {
+        self.jobs.hub_called();
         let limit = Duration::from_secs(a.timeout_s.unwrap_or(MAX_WAIT_S).min(MAX_WAIT_S));
         let waited = match job_id(&a.job_id) {
             Ok(id) => self.jobs.wait(id, limit).await,
@@ -243,11 +270,13 @@ impl HubServer {
 
     #[tool(description = "Get a job's summary, diff size and acceptance command results.")]
     async fn job_result(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        self.jobs.hub_called();
         reply(job_id(&a.job_id).and_then(|id| self.jobs.result(id)))
     }
 
     #[tool(description = "Get a job's change as a unified diff, one page at a time.")]
     async fn job_diff(&self, Parameters(a): Parameters<DiffArgs>) -> Reply {
+        self.jobs.hub_called();
         let diff = job_id(&a.job_id).and_then(|id| self.jobs.diff(id, a.path.as_deref()));
         reply(diff.map(|text| {
             let pages = text.chars().count().div_ceil(DIFF_PAGE).max(1);
@@ -263,6 +292,7 @@ impl HubServer {
 
     #[tool(description = "Stop a queued or running job.")]
     async fn job_cancel(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        self.jobs.hub_called();
         reply(
             job_id(&a.job_id)
                 .and_then(|id| self.jobs.cancel(id))
@@ -272,6 +302,7 @@ impl HubServer {
 
     #[tool(description = "List the jobs whose change is waiting for approval.")]
     async fn inbox_list(&self) -> Reply {
+        self.jobs.hub_called();
         reply(self.jobs.list(&JobFilter::default()).map(|jobs| {
             inbox::waiting(&jobs)
                 .into_iter()
@@ -282,6 +313,7 @@ impl HubServer {
 
     #[tool(description = "List jobs, oldest first.")]
     async fn job_list(&self, Parameters(a): Parameters<ListArgs>) -> Reply {
+        self.jobs.hub_called();
         let filter = JobFilter {
             card_id: a.card_id,
             status: a.status,
@@ -297,6 +329,7 @@ impl HubServer {
         description = "Review the diff first. Merges a successful job into the current branch; conflicts are reported and nothing changes. A high-risk change is refused: tell the founder to merge it, and do not run that command yourself."
     )]
     async fn job_apply(&self, Parameters(a): Parameters<JobArgs>) -> Reply {
+        self.jobs.hub_called();
         let merged = match job_id(&a.job_id) {
             Ok(id) => self.jobs.apply(id, Approver::Hub).await,
             Err(e) => Err(e),

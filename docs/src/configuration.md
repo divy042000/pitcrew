@@ -187,3 +187,28 @@ window_hours = 5
 [usage.weights]
 "codex:big-model" = 2.0   # a model whose tokens use the allowance faster
 ```
+
+## Background work (off by default)
+
+Background work spends allowance that would otherwise expire unused: low-risk tests, docs or
+refactoring, started near the end of a usage window. It is off unless you turn it on, with
+`pitcrew init --background` or by writing `[backlog] enabled = true`.
+
+```toml
+[backlog]
+enabled = true
+goals = ["raise test coverage", "keep the docs current"]
+reserve = 0.3              # share of the allowance kept for your own work
+max_unreviewed = 10        # stop while this many background changes wait for you
+stale_days = 7             # unreviewed changes older than this are dropped
+quiet_minutes = 20         # the hub must have been unused this long
+reset_within_minutes = 60  # only start this close to a window's reset
+daily_tokens = { codex = 200000 }   # a CLI not listed gets none
+```
+
+The hub adds a card with `backlog_add`. The card must be low risk, of kind tests, docs or refactor,
+and set `backlog_goal` to a position in `goals`. It starts only when every condition holds: the hub
+has been quiet, the CLI's window resets soon (so pitcrew must already know when), allowance is left
+after the reserve, today's budget for that CLI isn't spent, and fewer than `max_unreviewed` changes
+are waiting. A background change never merges itself, whatever the autonomy level; it waits in the
+inbox for you.

@@ -132,3 +132,100 @@ async fn submitting_checks_every_card_and_the_role_first() {
     jobs.submit(&ids(&["S"]), "lead").unwrap();
     assert_eq!(jobs.queued().unwrap().len(), 1);
 }
+
+const BACKLOG: &str = r#"
+[org.svp]
+kind = "principal"
+staff = ["claude:opus"]
+
+[org.lead]
+kind = "lead"
+staff = ["codex:mid"]
+
+[org.sde2]
+kind = "engineer"
+staff = ["agy:big"]
+reports_to = "lead"
+
+[backlog]
+enabled = true
+goals = ["raise test coverage"]
+quiet_minutes = 0
+reset_within_minutes = 600
+stale_days = 1
+daily_tokens = { codex = 1000000 }
+"#;
+
+fn background(id: &str) -> pitcrew_core::TaskCard {
+    let mut c = card(id, CHECK);
+    c.kind = pitcrew_core::CardKind::Tests;
+    c.backlog_goal = Some(0);
+    c
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_cards_are_refused_unless_allowed_and_fitting() {
+    let (_dir, off) = project(ORG, vec![writer("codex")]);
+    assert!(off.backlog_add(&background("B-1"), "lead").is_err(), "off");
+
+    let (_dir, jobs) = project(BACKLOG, vec![writer("codex")]);
+    let mut feature = background("B-2");
+    feature.kind = pitcrew_core::CardKind::Feature;
+    assert!(jobs.backlog_add(&feature, "lead").is_err(), "feature work");
+    let mut risky = background("B-3");
+    risky.risk = pitcrew_core::Risk::High;
+    assert!(jobs.backlog_add(&risky, "lead").is_err(), "risk");
+    let mut aimless = background("B-4");
+    aimless.backlog_goal = None;
+    assert!(jobs.backlog_add(&aimless, "lead").is_err(), "no goal");
+    aimless.backlog_goal = Some(5);
+    assert!(
+        jobs.backlog_add(&aimless, "lead").is_err(),
+        "goal out of range"
+    );
+    assert_eq!(jobs.queued().unwrap().len(), 0);
+    jobs.backlog_add(&background("B-5"), "lead").unwrap();
+    assert_eq!(jobs.queued().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_work_starts_only_near_a_reset_and_then_waits_for_the_founder() {
+    let (dir, jobs) = project(BACKLOG, vec![writer("codex")]);
+    jobs.backlog_add(&background("B-6"), "lead").unwrap();
+    // No window known: the end of it isn't known, so nothing starts.
+    assert_eq!(jobs.tick().unwrap(), 0);
+
+    let now = pitcrew_store::now_ms();
+    store(&dir)
+        .put_window(&Window::new("codex", 3_600_000, now))
+        .unwrap();
+    assert_eq!(jobs.tick().unwrap(), 1);
+    let filter = JobFilter {
+        card_id: Some("B-6".into()),
+        status: None,
+    };
+    let job = jobs.list(&filter).unwrap().pop().unwrap();
+    let done = jobs.wait(job.id, WAIT).await.unwrap();
+    assert_eq!(done.status, JobStatus::Succeeded);
+    // Nothing merged it: it waits in the inbox.
+    assert_eq!(jobs.list(&filter).unwrap()[0].status, JobStatus::Succeeded);
+
+    // Left alone past `stale_days`, it is dropped.
+    store(&dir)
+        .update(job.id, |j| j.ended_ms = Some(1))
+        .unwrap();
+    jobs.tick().unwrap();
+    assert_eq!(jobs.list(&filter).unwrap()[0].status, JobStatus::Rejected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recently_used_hub_holds_background_work_back() {
+    let config = BACKLOG.replace("quiet_minutes = 0", "quiet_minutes = 20");
+    let (dir, jobs) = project(&config, vec![writer("codex")]);
+    jobs.backlog_add(&background("B-7"), "lead").unwrap();
+    store(&dir)
+        .put_window(&Window::new("codex", 3_600_000, pitcrew_store::now_ms()))
+        .unwrap();
+    jobs.hub_called();
+    assert_eq!(jobs.tick().unwrap(), 0);
+}

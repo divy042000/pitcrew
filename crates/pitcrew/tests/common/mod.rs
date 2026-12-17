@@ -79,6 +79,7 @@ pub fn card(id: &str, command: &str) -> TaskCard {
         kind: CardKind::default(),
         epic: None,
         frozen_tests: vec![],
+        backlog_goal: None,
     }
 }
 

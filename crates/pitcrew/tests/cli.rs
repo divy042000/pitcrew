@@ -330,3 +330,23 @@ fn conventions_are_written_into_the_instruction_files() {
             .contains("Use snake_case.")
     );
 }
+
+#[test]
+fn init_turns_background_work_on_only_when_asked() {
+    let plain = repo();
+    assert!(run(plain.path(), &["init"]).status.success());
+    let config = fs::read_to_string(plain.path().join("pitcrew.toml")).unwrap();
+    assert!(!config.contains("[backlog]"), "{config}");
+
+    let asked = repo();
+    assert!(
+        run(asked.path(), &["init", "--background"])
+            .status
+            .success()
+    );
+    let config = fs::read_to_string(asked.path().join("pitcrew.toml")).unwrap();
+    assert!(
+        config.contains("[backlog]") && config.contains("enabled = true"),
+        "{config}"
+    );
+}

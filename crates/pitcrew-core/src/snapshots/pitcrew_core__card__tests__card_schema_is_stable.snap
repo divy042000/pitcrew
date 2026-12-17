@@ -12,6 +12,16 @@ expression: "schemars::schema_for!(TaskCard)"
       "description": "How to tell the card is done.",
       "$ref": "#/$defs/Acceptance"
     },
+    "backlog_goal": {
+      "description": "For background work: the position in `[backlog] goals` this card serves.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "default": null,
+      "minimum": 0
+    },
     "context_refs": {
       "description": "Paths in the brain with background, such as `prd.md#orders-api`.",
       "type": "array",

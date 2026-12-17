@@ -49,3 +49,7 @@ up and leave notes, and can do nothing else: no jobs, no merging, no configurati
 | `brain_read` | `path` (such as `prd.md` or `summaries/C-1.md`) | the file's text; paths outside the brain are refused |
 | `brain_search` | `query`, optional `limit` (at most 20) | the best matches in the brain and the repository's files and symbols |
 | `note_write` | `name`, `text` (at most 20000 characters) | saves `notes/<name>.md` in the brain for later workers |
+
+`backlog_add` queues a low-risk card of kind tests, docs or refactor as background work. It is
+refused unless `[backlog] enabled = true`, and the card's `backlog_goal` must name one of the
+configured goals. See [Configuration](configuration.md#background-work-off-by-default).

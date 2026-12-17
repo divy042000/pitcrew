@@ -150,6 +150,295 @@ expression: shapes
             "cli"
           ],
           "type": "object"
+        },
+        "TaskCard": {
+          "description": "One small, self-contained piece of work.",
+          "properties": {
+            "acceptance": {
+              "$ref": "#/$defs/Acceptance",
+              "description": "How to tell the card is done."
+            },
+            "backlog_goal": {
+              "default": null,
+              "description": "For background work: the position in `[backlog] goals` this card serves.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "context_refs": {
+              "default": [],
+              "description": "Paths in the brain with background, such as `prd.md#orders-api`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "contracts": {
+              "default": [],
+              "description": "Interfaces this card provides or relies on.",
+              "items": {
+                "$ref": "#/$defs/Contract"
+              },
+              "type": "array"
+            },
+            "depends_on": {
+              "default": [],
+              "description": "Ids of cards that must be merged first.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "difficulty": {
+              "$ref": "#/$defs/Difficulty",
+              "description": "How hard the task is."
+            },
+            "do_not_change": {
+              "default": [],
+              "description": "Files and folders the worker must not change.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "epic": {
+              "default": null,
+              "description": "The epic this card belongs to, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files_in_scope": {
+              "default": [],
+              "description": "Files the worker is expected to change.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "frozen_tests": {
+              "default": [],
+              "description": "Where the card's tests go. QA writes them before the code, and the coder\ncan't change them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "goal": {
+              "description": "What the worker must achieve.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Unique id: ASCII letters, digits, `-` and `_` only.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/CardKind",
+              "default": "feature",
+              "description": "What sort of work this is."
+            },
+            "risk": {
+              "$ref": "#/$defs/Risk",
+              "default": "low",
+              "description": "How much damage a wrong change could do."
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Target"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Forces a worker; the router decides when absent."
+            },
+            "title": {
+              "description": "Short name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "goal",
+            "acceptance",
+            "difficulty"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "card": {
+          "$ref": "#/$defs/TaskCard",
+          "description": "The card: low risk, kind tests, docs or refactor, with `backlog_goal` set."
+        },
+        "role": {
+          "description": "The role that does it, from `[org]`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "card",
+        "role"
+      ],
+      "type": "object"
+    },
+    "name": "backlog_add"
+  },
+  {
+    "input": {
+      "$defs": {
+        "Acceptance": {
+          "description": "What must be true for a card to be done.",
+          "properties": {
+            "commands": {
+              "default": [],
+              "description": "Commands that must exit with status 0 in the job's worktree.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "criteria": {
+              "default": [],
+              "description": "Conditions a reviewer checks by reading the change.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "CardKind": {
+          "description": "What sort of work a card is. Autonomy and routing can differ by kind.",
+          "oneOf": [
+            {
+              "const": "feature",
+              "description": "New behaviour.",
+              "type": "string"
+            },
+            {
+              "const": "fix",
+              "description": "A bug fix.",
+              "type": "string"
+            },
+            {
+              "const": "tests",
+              "description": "Tests only.",
+              "type": "string"
+            },
+            {
+              "const": "docs",
+              "description": "Documentation only.",
+              "type": "string"
+            },
+            {
+              "const": "refactor",
+              "description": "A change that keeps behaviour the same.",
+              "type": "string"
+            },
+            {
+              "const": "chore",
+              "description": "Upkeep, such as formatting or a version bump.",
+              "type": "string"
+            }
+          ]
+        },
+        "Contract": {
+          "description": "An interface fixed before coding, so that cards done side by side fit.",
+          "properties": {
+            "kind": {
+              "description": "What it is, such as `function`, `http` or `data`.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name, such as `orders::list` or `GET /orders`.",
+              "type": "string"
+            },
+            "shape": {
+              "description": "The exact signature or shape.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "shape"
+          ],
+          "type": "object"
+        },
+        "Difficulty": {
+          "description": "How hard a task is. The router uses it to pick a worker.",
+          "oneOf": [
+            {
+              "const": "trivial",
+              "description": "Mechanical change, such as a rename.",
+              "type": "string"
+            },
+            {
+              "const": "routine",
+              "description": "Ordinary feature work, tests or docs.",
+              "type": "string"
+            },
+            {
+              "const": "hard",
+              "description": "Tricky logic or a hard bug.",
+              "type": "string"
+            },
+            {
+              "const": "architectural",
+              "description": "Design decisions. Stays with the hub by default.",
+              "type": "string"
+            }
+          ]
+        },
+        "Risk": {
+          "description": "How much damage a wrong change could do.",
+          "oneOf": [
+            {
+              "const": "low",
+              "description": "Easy to notice and undo.",
+              "type": "string"
+            },
+            {
+              "const": "medium",
+              "description": "Needs a careful review.",
+              "type": "string"
+            },
+            {
+              "const": "high",
+              "description": "Touches security, data or money.",
+              "type": "string"
+            }
+          ]
+        },
+        "Target": {
+          "description": "A worker forced by the hub instead of chosen by the router.",
+          "properties": {
+            "cli": {
+              "description": "Runner name, such as `codex`.",
+              "type": "string"
+            },
+            "model": {
+              "description": "Model name; the runner's default when absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cli"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -157,6 +446,16 @@ expression: shapes
         "acceptance": {
           "$ref": "#/$defs/Acceptance",
           "description": "How to tell the card is done."
+        },
+        "backlog_goal": {
+          "default": null,
+          "description": "For background work: the position in `[backlog] goals` this card serves.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "context_refs": {
           "default": [],

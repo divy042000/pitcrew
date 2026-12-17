@@ -203,6 +203,68 @@ impl Charter {
     }
 }
 
+/// Background work: low-risk goals worked on only when a CLI would otherwise
+/// waste its allowance. Off unless turned on here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Backlog {
+    /// Allow background work at all.
+    #[serde(default)]
+    pub enabled: bool,
+    /// What background work may aim at, such as "raise test coverage". A backlog
+    /// card names one by its position.
+    #[serde(default)]
+    pub goals: Vec<String>,
+    /// The share of a window's allowance held back for your own work.
+    #[serde(default = "default_reserve")]
+    pub reserve: f64,
+    /// Stop starting background work while this many of its changes wait for you.
+    #[serde(default = "default_max_unreviewed")]
+    pub max_unreviewed: usize,
+    /// Background changes you haven't looked at in this many days are dropped.
+    #[serde(default = "default_stale_days")]
+    pub stale_days: u64,
+    /// Minutes the hub must have been unused before background work starts.
+    #[serde(default = "default_quiet_minutes")]
+    pub quiet_minutes: u64,
+    /// Only start background work this close to a window's reset.
+    #[serde(default = "default_reset_within")]
+    pub reset_within_minutes: u64,
+    /// The most tokens of background work per CLI per day. A CLI not listed gets none.
+    #[serde(default)]
+    pub daily_tokens: BTreeMap<String, u64>,
+}
+
+fn default_reserve() -> f64 {
+    0.3
+}
+fn default_max_unreviewed() -> usize {
+    10
+}
+fn default_stale_days() -> u64 {
+    7
+}
+fn default_quiet_minutes() -> u64 {
+    20
+}
+fn default_reset_within() -> u64 {
+    60
+}
+
+impl Default for Backlog {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            goals: Vec::new(),
+            reserve: default_reserve(),
+            max_unreviewed: default_max_unreviewed(),
+            stale_days: default_stale_days(),
+            quiet_minutes: default_quiet_minutes(),
+            reset_within_minutes: default_reset_within(),
+            daily_tokens: BTreeMap::new(),
+        }
+    }
+}
+
 /// How usage windows are counted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct UsageSettings {
@@ -294,6 +356,9 @@ pub struct Config {
     /// How usage windows are counted.
     #[serde(default)]
     pub usage: UsageSettings,
+    /// Background work.
+    #[serde(default)]
+    pub backlog: Backlog,
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,
@@ -324,6 +389,7 @@ impl Default for Config {
             logs: Logs::default(),
             brain: BrainSettings::default(),
             usage: UsageSettings::default(),
+            backlog: Backlog::default(),
             verify: Verify::default(),
             charter: Charter::default(),
             org: BTreeMap::new(),

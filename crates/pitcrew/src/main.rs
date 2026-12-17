@@ -22,6 +22,10 @@ enum Command {
         /// The CLI you will talk to.
         #[arg(long, value_parser = ["claude", "codex", "agy"])]
         hub: Option<String>,
+        /// Allow background work: low-risk tasks that use allowance that would
+        /// otherwise go unused. Off unless you ask for it.
+        #[arg(long)]
+        background: bool,
     },
     /// Check git, the configuration and each CLI.
     Doctor,
@@ -150,7 +154,10 @@ async fn main() -> anyhow::Result<()> {
     let dir = std::env::current_dir()?;
     let mut out = std::io::stdout();
     match cli.command {
-        Command::Init { hub } => commands::init(&dir, hub.as_deref(), &mut out)?,
+        Command::Init { hub, background } => {
+            let background = background || commands::ask_background(&dir);
+            commands::init(&dir, hub.as_deref(), background, &mut out)?;
+        }
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
