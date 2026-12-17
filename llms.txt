@@ -1,18 +1,35 @@
 # pitcrew
 
-> pitcrew is an open-source Rust tool that lets one AI coding CLI (the hub: Claude Code, Codex CLI or Antigravity CLI, chosen by the developer) plan a software project while the other CLIs build it in parallel as background workers, on the developer's own computer, with every step logged. It runs as an MCP server (commands today: init, doctor, status, stats, inbox, apply, digest, pause, resume, dashboard, logs, config check, gc, mcp), gives every CLI a shared project memory, has a different vendor review each change, and routes tasks by difficulty and remaining subscription usage. Status: early development (December 2026); not usable yet, no release.
+> pitcrew is an open-source Rust tool that lets one AI coding CLI (the hub: Claude Code, Codex CLI or Antigravity CLI, chosen by the developer) plan a software project while the other CLIs build it in parallel as background workers, on the developer's own computer, with every step logged. It runs as an MCP server, gives every CLI a shared project memory, has a different vendor review each change, and starts work according to each CLI's estimated remaining usage. Status: early development (December 2026); no release yet, and it has not been run against a real Codex or Antigravity CLI.
 
 Key facts:
 
+- Language: Rust. Licence: MIT OR Apache-2.0. Local only; no telemetry.
 - pitcrew never reads, stores or forwards any CLI's login or credentials. It only starts the official CLIs the developer has installed and signed in to.
-- pitcrew is for personal use on the subscription owner's computer. It is not a way to share subscriptions.
+- It is for personal use on the subscription owner's computer. It is not a way to share subscriptions.
+- Agents never push, deploy or publish. Only the founder (the human) merges high-risk changes with `pitcrew apply`, approves the charter or publishes releases.
 - Claude Code as a background worker is opt-in and off by default, pending a vendor-terms check.
-- Licence: MIT OR Apache-2.0.
+- Background work, learned routing, context bundles and sparse checkouts are opt-in and off by default.
+- Commands: init, doctor, status, stats, inbox, apply, digest, pause, resume, unpause, dashboard, logs, config check, gc, charter, autonomy, flag, sync-instructions, mcp (hub tools) and mcp --role worker (worker tools).
 
 ## Docs
 
 - [README](https://github.com/divy042000/pitcrew/blob/main/README.md): what pitcrew is, how it works, FAQ, roadmap and glossary
+- [Install](https://github.com/divy042000/pitcrew/blob/main/docs/src/install.md)
+- [Quickstart](https://github.com/divy042000/pitcrew/blob/main/docs/src/quickstart.md)
+- [Concepts](https://github.com/divy042000/pitcrew/blob/main/docs/src/concepts.md): jobs, cards, risk, reviews, the dashboard, the ledger
+- [Configuration](https://github.com/divy042000/pitcrew/blob/main/docs/src/configuration.md): every setting in pitcrew.toml
+- [MCP tool reference](https://github.com/divy042000/pitcrew/blob/main/docs/src/mcp-tools.md): the tools a hub and a worker can call
+- [Using Claude Code as the hub](https://github.com/divy042000/pitcrew/blob/main/docs/src/hub-claude-code.md)
+- [Using Codex CLI as the hub](https://github.com/divy042000/pitcrew/blob/main/docs/src/hub-codex.md)
+- [Using Antigravity CLI as the hub](https://github.com/divy042000/pitcrew/blob/main/docs/src/hub-antigravity.md)
+- [Vendor terms and safety](https://github.com/divy042000/pitcrew/blob/main/docs/src/terms-and-safety.md)
+- [Troubleshooting](https://github.com/divy042000/pitcrew/blob/main/docs/src/troubleshooting.md)
+- [FAQ](https://github.com/divy042000/pitcrew/blob/main/docs/src/faq.md)
+- [Adding a CLI](https://github.com/divy042000/pitcrew/blob/main/docs/src/adding-a-cli.md): wrap any program as a worker
 
 ## Optional
 
+- [Everything above in one file](https://github.com/divy042000/pitcrew/blob/main/llms-full.txt)
+- [Changelog](https://github.com/divy042000/pitcrew/blob/main/CHANGELOG.md)
 - [Issues](https://github.com/divy042000/pitcrew/issues): ideas, use cases and feedback

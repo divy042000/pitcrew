@@ -3,9 +3,9 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: [docs/**, .github/workflows/docs.yml]
+    paths: [docs/**, llms.txt, README.md, scripts/build-llms-full.sh, .github/workflows/docs.yml]
   pull_request:
-    paths: [docs/**, .github/workflows/docs.yml]
+    paths: [docs/**, llms.txt, README.md, scripts/build-llms-full.sh, .github/workflows/docs.yml]
 
 permissions:
   contents: read
@@ -19,6 +19,18 @@ jobs:
         with:
           tool: mdbook
       - run: mdbook build docs
+      - name: Add the files agents and crawlers look for
+        run: |
+          sh scripts/build-llms-full.sh
+          cp llms.txt llms-full.txt docs/robots.txt docs/book/
+          base=https://divy042000.github.io/pitcrew
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            (cd docs/book && find . -name '*.html' ! -name print.html ! -name 404.html | sed 's|^\./||' | sort) |
+              while read -r page; do echo "  <url><loc>$base/$page</loc></url>"; done
+            echo '</urlset>'
+          } > docs/book/sitemap.xml
       - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-pages-artifact@v3
         with:
