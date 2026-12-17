@@ -613,6 +613,61 @@ expression: shapes
   },
   {
     "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "path": {
+          "description": "`prd.md`, `epics/<id>.md` or `decisions/<NNNN>-<slug>.md`. Not `charter.md`.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The document, in Markdown, at most 100000 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "doc_write"
+  },
+  {
+    "input": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "card_ids": {
+          "description": "The saved cards that belong to it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "goal": {
+          "description": "What the epic achieves.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The epic's id: letters, digits, `-` and `_`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A short title.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "goal",
+        "card_ids"
+      ],
+      "type": "object"
+    },
+    "name": "epic_create"
+  },
+  {
+    "input": {
       "properties": {},
       "type": "object"
     },

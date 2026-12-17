@@ -116,6 +116,28 @@ pub struct BacklogArgs {
     pub role: String,
 }
 
+/// Arguments for `doc_write`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DocArgs {
+    /// `prd.md`, `epics/<id>.md` or `decisions/<NNNN>-<slug>.md`. Not `charter.md`.
+    pub path: String,
+    /// The document, in Markdown, at most 100000 characters.
+    pub text: String,
+}
+
+/// Arguments for `epic_create`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EpicArgs {
+    /// The epic's id: letters, digits, `-` and `_`.
+    pub id: String,
+    /// A short title.
+    pub title: String,
+    /// What the epic achieves.
+    pub goal: String,
+    /// The saved cards that belong to it.
+    pub card_ids: Vec<String>,
+}
+
 /// Arguments for `job_list`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListArgs {
@@ -174,6 +196,30 @@ impl HubServer {
             self.jobs
                 .create_card(&card)
                 .map(|()| json!({"card_id": card.id})),
+        )
+    }
+
+    #[tool(
+        description = "Write a plan document into the brain so that cards can link to it: prd.md, epics/<id>.md or decisions/<NNNN>-<slug>.md. The charter is the founder's and is refused."
+    )]
+    async fn doc_write(&self, Parameters(a): Parameters<DocArgs>) -> Reply {
+        self.jobs.hub_called();
+        reply(
+            self.jobs
+                .doc_write(&a.path, &a.text)
+                .map(|()| json!({"written": a.path})),
+        )
+    }
+
+    #[tool(
+        description = "Create an epic: writes epics/<id>.md and puts each of the saved cards in it. A repeatedly failing epic is paused by a circuit breaker, so group cards that belong together."
+    )]
+    async fn epic_create(&self, Parameters(a): Parameters<EpicArgs>) -> Reply {
+        self.jobs.hub_called();
+        reply(
+            self.jobs
+                .epic_create(&a.id, &a.title, &a.goal, &a.card_ids)
+                .map(|()| json!({"epic": a.id, "cards": a.card_ids})),
         )
     }
 

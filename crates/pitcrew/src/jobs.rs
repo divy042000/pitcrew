@@ -306,6 +306,42 @@ impl JobManager {
         Ok(())
     }
 
+    /// Writes a plan document into the brain: the PRD, an epic or a decision.
+    pub fn doc_write(&self, path: &str, text: &str) -> Result<(), JobError> {
+        pitcrew_brain::docs::write_doc(&self.brain(), path, text)
+            .map_err(|e| JobError::Card(e.to_string()))
+    }
+
+    /// Writes `epics/<id>.md` and puts each card in the epic.
+    pub fn epic_create(
+        &self,
+        id: &str,
+        title: &str,
+        goal: &str,
+        card_ids: &[String],
+    ) -> Result<(), JobError> {
+        if !pitcrew_core::card::is_valid_id(id) {
+            return Err(JobError::Card(format!(
+                "epic id `{id}` can't be used: use letters, digits, `-` and `_`"
+            )));
+        }
+        // All or nothing: read every card before changing any.
+        let mut cards = card_ids
+            .iter()
+            .map(|c| self.card(c))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut text = format!("# {title}\n\n{goal}\n\n## Cards\n\n");
+        for card in &cards {
+            let _ = writeln!(text, "- `{}`: {}", card.id, card.title);
+        }
+        self.doc_write(&format!("epics/{id}.md"), &text)?;
+        for card in &mut cards {
+            card.epic = Some(id.to_string());
+            self.create_card(card)?;
+        }
+        Ok(())
+    }
+
     /// Reads a saved card.
     pub fn card(&self, id: &str) -> Result<TaskCard, JobError> {
         let text = fs::read_to_string(self.card_path(id)?)

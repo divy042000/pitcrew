@@ -156,3 +156,65 @@ async fn a_worker_can_look_things_up_and_leave_notes_but_nothing_else() {
     .await;
     assert!(failed);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn principals_write_plan_documents_and_group_cards_into_epics() {
+    let (dir, jobs) = project("", vec![]);
+    let (server_side, client_side) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move {
+        HubServer::new(jobs)
+            .serve(server_side)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let client = ().serve(client_side).await.unwrap();
+    let brain = dir.path().join(".pitcrew/brain");
+
+    ok(
+        &client,
+        "doc_write",
+        json!({"path": "prd.md", "text": "# PRD"}),
+    )
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(brain.join("prd.md")).unwrap(),
+        "# PRD"
+    );
+    for bad in ["charter.md", "../x.md", "epics/../charter.md"] {
+        let (failed, _) = call(&client, "doc_write", json!({"path": bad, "text": "x"})).await;
+        assert!(failed, "{bad}");
+    }
+    assert!(!brain.join("charter.md").exists());
+
+    for id in ["E-1", "E-2"] {
+        let card = serde_json::to_value(common::card(id, "git cat-file -e HEAD:out.txt")).unwrap();
+        ok(&client, "card_create", card).await;
+    }
+    let (failed, _) = call(
+        &client,
+        "epic_create",
+        json!({"id": "orders", "title": "Orders", "goal": "g", "card_ids": ["E-1", "nope"]}),
+    )
+    .await;
+    assert!(failed);
+    assert!(!brain.join("epics/orders.md").exists(), "all or nothing");
+
+    ok(
+        &client,
+        "epic_create",
+        json!({"id": "orders", "title": "Orders", "goal": "Paginate.", "card_ids": ["E-1", "E-2"]}),
+    )
+    .await;
+    let text = std::fs::read_to_string(brain.join("epics/orders.md")).unwrap();
+    assert!(
+        text.contains("# Orders") && text.contains("`E-2`"),
+        "{text}"
+    );
+    for id in ["E-1", "E-2"] {
+        let card = std::fs::read_to_string(brain.join(format!("cards/{id}.json"))).unwrap();
+        assert!(card.contains("\"epic\": \"orders\""), "{card}");
+    }
+}

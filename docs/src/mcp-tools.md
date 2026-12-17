@@ -53,3 +53,8 @@ up and leave notes, and can do nothing else: no jobs, no merging, no configurati
 `backlog_add` queues a low-risk card of kind tests, docs or refactor as background work. It is
 refused unless `[backlog] enabled = true`, and the card's `backlog_goal` must name one of the
 configured goals. See [Configuration](configuration.md#background-work-off-by-default).
+
+`doc_write` lets a principal write the plan the cards link to: `prd.md`, `epics/<id>.md` or
+`decisions/<NNNN>-<slug>.md` in the brain, at most 100000 characters. `charter.md` and any other
+path are refused. `epic_create` writes `epics/<id>.md` from a title, a goal and a list of saved
+cards, and puts each card in the epic; if any card can't be read, nothing is changed.
