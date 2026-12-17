@@ -1,0 +1,7 @@
+{
+  "name": "pitcrew",
+  "description": "Plan a project with Claude Code and hand the work to other AI coding CLIs through pitcrew.",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://github.com/divy042000/pitcrew"
+}

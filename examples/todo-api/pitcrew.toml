@@ -1,0 +1,5 @@
+config_version = 1
+hub = "claude"
+
+[verify]
+allow = ["cargo test", "cargo check"]

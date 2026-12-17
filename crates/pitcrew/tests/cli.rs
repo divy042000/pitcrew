@@ -134,3 +134,17 @@ fn init_allows_the_commands_that_fit_the_project() {
     );
     assert!(text(&run(plain.path(), &["config", "check"])).contains("is valid"));
 }
+
+#[test]
+fn plugin_files_are_valid_json() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/claude-code");
+    for file in [".claude-plugin/plugin.json", ".mcp.json"] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(value.is_object(), "{file}");
+    }
+    let manifest = fs::read_to_string(root.join(".claude-plugin/plugin.json")).unwrap();
+    assert!(manifest.contains("\"name\": \"pitcrew\""));
+    let servers = fs::read_to_string(root.join(".mcp.json")).unwrap();
+    assert!(servers.contains("\"mcp\""));
+}
