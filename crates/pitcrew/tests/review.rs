@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{card, project, writer};
 use pitcrew::inbox;
-use pitcrew::jobs::{JobError, JobManager};
+use pitcrew::jobs::{Approver, JobError, JobManager};
 use pitcrew_core::{JobStatus, Purpose};
 use pitcrew_runners::FakeRunner;
 use pitcrew_store::JobFilter;
@@ -107,9 +107,96 @@ async fn only_a_successful_build_can_be_reviewed() {
     jobs.wait(review.id, WAIT).await.unwrap();
     // The review job itself can't be reviewed, nor merged.
     assert!(jobs.review(review.id, "agy", None).is_err());
+    assert!(jobs.apply(review.id, Approver::Hub).await.is_err());
+}
+
+/// A card whose change spans two folders, so it is rated medium risk.
+fn spread(id: &str) -> pitcrew_core::TaskCard {
+    card(id, "git cat-file -e HEAD:src/a.txt")
+}
+
+fn spreading(name: &str) -> FakeRunner {
+    let mut fake = FakeRunner::succeeding(name, "wrote two files");
+    fake.writes = vec![
+        ("src/a.txt".into(), "a\n".into()),
+        ("tests/a.txt".into(), "a\n".into()),
+    ];
+    fake
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_medium_change_needs_another_vendors_approval_before_the_hub_merges() {
+    let verdict = r#"{"approve": true, "reasons": ["fine"]}"#;
+    let (_dir, jobs) = project("", vec![spreading("codex"), reviewer(verdict)]);
+    jobs.create_card(&spread("M-1")).unwrap();
+    let id = jobs.delegate("M-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(
+        jobs.result(id).unwrap().risk,
+        Some(pitcrew_core::Risk::Medium)
+    );
+
+    let refused = jobs.apply(id, Approver::Hub).await.unwrap_err();
+    assert!(refused.to_string().contains("another vendor"), "{refused}");
+
+    let review = jobs.review(id, "agy", None).unwrap();
+    jobs.wait(review.id, WAIT).await.unwrap();
+    jobs.apply(id, Approver::Hub).await.unwrap();
+    assert_eq!(jobs.result(id).unwrap().status, JobStatus::Merged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hub_cannot_merge_a_rejected_change_but_the_founder_can() {
+    let verdict = r#"{"approve": false, "reasons": ["wrong approach"]}"#;
+    let (dir, jobs) = project("", vec![writer("codex"), reviewer(verdict)]);
+    let id = finished(&jobs).await;
+    let review = jobs.review(id, "agy", None).unwrap();
+    jobs.wait(review.id, WAIT).await.unwrap();
+
+    let refused = jobs.apply(id, Approver::Hub).await.unwrap_err();
+    assert!(refused.to_string().contains("wrong approach"), "{refused}");
+
+    jobs.apply(id, Approver::Founder).await.unwrap();
+    assert_eq!(jobs.result(id).unwrap().status, JobStatus::Merged);
+    assert!(dir.path().join("out.txt").exists());
+    let log = std::fs::read_to_string(
+        std::fs::read_dir(dir.path().join(".pitcrew/logs"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "jsonl"))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(log.contains("founder_override"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_rejection_blocks_a_change_an_earlier_review_approved() {
+    let approve = r#"{"approve": true, "reasons": []}"#;
+    let config = "[runners.other]\nenabled = true\ncommand = [\"x\"]\nvendor = \"acme\"\n";
+    let rejecting = FakeRunner::succeeding(
+        "other",
+        "No.\n{\"approve\": false, \"reasons\": [\"breaks the contract\"]}",
+    );
+    let (_dir, jobs) = project(
+        config,
+        vec![spreading("codex"), reviewer(approve), rejecting],
+    );
+    jobs.create_card(&spread("M-2")).unwrap();
+    let id = jobs.delegate("M-2", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+
+    let first = jobs.review(id, "agy", None).unwrap();
+    jobs.wait(first.id, WAIT).await.unwrap();
+    assert_eq!(jobs.result(id).unwrap().status, JobStatus::Approved);
+    let second = jobs.review(id, "other", None).unwrap();
+    jobs.wait(second.id, WAIT).await.unwrap();
+
+    let result = jobs.result(id).unwrap();
+    assert_eq!(result.reviews.len(), 2);
+    let refused = jobs.apply(id, Approver::Hub).await.unwrap_err();
     assert!(
-        jobs.apply(review.id, pitcrew::jobs::Approver::Hub)
-            .await
-            .is_err()
+        refused.to_string().contains("breaks the contract"),
+        "{refused}"
     );
 }

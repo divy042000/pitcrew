@@ -55,6 +55,8 @@ impl JobStatus {
             (Queued | Paused, Running | Cancelled | Failed)
                 | (Running, Succeeded | Failed | Cancelled | Paused)
                 | (Succeeded, Approved | Rejected)
+                // Only the founder may merge a change a reviewer rejected.
+                | (Rejected, Approved)
                 | (Approved, Merged)
         )
     }
@@ -218,6 +220,21 @@ mod tests {
             (JobStatus::Succeeded, JobStatus::Merged)
         );
         assert_eq!(job.status, JobStatus::Succeeded);
+    }
+
+    #[test]
+    fn a_rejected_change_can_still_be_approved_by_the_founder() {
+        let mut job = Job::new("C-1", "codex", 1);
+        for to in [
+            JobStatus::Running,
+            JobStatus::Succeeded,
+            JobStatus::Rejected,
+            JobStatus::Approved,
+            JobStatus::Merged,
+        ] {
+            job.transition(to).unwrap();
+        }
+        assert!(!JobStatus::Rejected.can_become(JobStatus::Merged));
     }
 
     #[test]

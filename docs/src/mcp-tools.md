@@ -23,5 +23,11 @@ approve or reject, with reasons. A worker from the author's own vendor is refuse
 same company's models tend to share blind spots. An approving review marks the job approved; a
 rejecting one marks it rejected.
 
+`job_apply` enforces what the reviews say. The hub can't merge a change that any reviewer
+rejected, can't merge a high-risk change at all, and can merge a medium-risk change only after an
+approving review from a vendor other than the author's. Only the founder, with
+`pitcrew apply <job>`, can override a rejection; that is written to the log as
+`founder_override`.
+
 `card_create` matters for safety: pitcrew runs a card's acceptance commands on your machine,
 without a sandbox. See [Vendor terms and safety](terms-and-safety.md).

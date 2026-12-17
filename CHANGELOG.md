@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - `[org]`: name your own roles and staff each with `cli:model`; `config check` validates it. Nothing is routed by it yet.
 - `pitcrew pause` and `resume`.
 - `pitcrew dashboard`: a read-only page on 127.0.0.1 with a per-launch token.
+- Approval rules: the hub can't merge a rejected change, and a medium-risk change needs an approving review from another vendor.
 - `review` tool: a worker from another vendor reviews a finished change and approves or rejects it.
 - Cards have a `kind` and an `epic`; jobs record why they ran and as which role.
 - Claude Code plugin (`integrations/claude-code`) with `/pitcrew:plan` and `/pitcrew:review`, and a demo project in `examples/todo-api`.

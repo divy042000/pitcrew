@@ -317,7 +317,9 @@ impl JobManager {
         model: Option<String>,
     ) -> Result<Job, JobError> {
         let target = self.store.get(job_id)?;
-        if target.purpose != Purpose::Build || target.status != JobStatus::Succeeded {
+        // An approved change may still get a second opinion before it is merged.
+        let open = matches!(target.status, JobStatus::Succeeded | JobStatus::Approved);
+        if target.purpose != Purpose::Build || !open {
             return Err(JobError::State(
                 "only a finished, successful job can be reviewed".into(),
             ));
@@ -1192,6 +1194,44 @@ impl JobManager {
         landed
     }
 
+    /// The rules the hub must meet to merge a change; the founder is exempt.
+    /// A reviewer's rejection stops it, a high-risk change is the founder's, and
+    /// a medium-risk one needs an approving review from another vendor.
+    fn hub_may_apply(&self, job: &Job) -> Result<(), JobError> {
+        let rejections: Vec<&str> = job
+            .reviews
+            .iter()
+            .filter(|r| !r.approve)
+            .flat_map(|r| r.reasons.iter().map(String::as_str))
+            .collect();
+        if job.status == JobStatus::Rejected || job.reviews.iter().any(|r| !r.approve) {
+            return Err(JobError::State(format!(
+                "a reviewer rejected this change ({}); fix it and try again, or the founder \
+                 can merge it with `pitcrew apply {}`",
+                rejections.join("; "),
+                job.id
+            )));
+        }
+        if job.risk == Some(Risk::High) {
+            return Err(JobError::State(format!(
+                "this change is high risk ({}); the founder has to merge it with \
+                 `pitcrew apply {}`",
+                job.risk_reasons.join("; "),
+                job.id
+            )));
+        }
+        let author = self.config.vendor(&job.cli);
+        let independent = job.reviews.iter().any(|r| r.approve && r.vendor != author);
+        if job.risk == Some(Risk::Medium) && !independent {
+            return Err(JobError::State(format!(
+                "this change is medium risk ({}); get an approving review from another vendor \
+                 first (the review tool)",
+                job.risk_reasons.join("; ")
+            )));
+        }
+        Ok(())
+    }
+
     /// Merges a successful job into the user's branch and removes its worktree.
     /// Calling this is the approval. A high-risk change needs the founder.
     pub async fn apply(&self, id: Ulid, approver: Approver) -> Result<(), JobError> {
@@ -1201,29 +1241,35 @@ impl JobManager {
                 "only a job that built the card's change can be applied".into(),
             ));
         }
-        if !matches!(job.status, JobStatus::Succeeded | JobStatus::Approved) {
+        let founder = approver == Approver::Founder;
+        let overriding = founder && job.status == JobStatus::Rejected;
+        // A rejected job gets through to the checks below, which tell the hub why not.
+        let decided = matches!(
+            job.status,
+            JobStatus::Succeeded | JobStatus::Approved | JobStatus::Rejected
+        );
+        if !decided {
             return Err(JobError::State(format!(
                 "only a successful job can be applied; this one is {}",
                 job.status.as_str()
             )));
         }
-        if approver != Approver::Founder && job.risk == Some(Risk::High) {
-            return Err(JobError::State(format!(
-                "this change is high risk ({}); the founder has to merge it with \
-                 `pitcrew apply {id}`",
-                job.risk_reasons.join("; ")
-            )));
+        if !founder {
+            self.hub_may_apply(&job)?;
         }
         let wt = self
             .worktree_of(&job)
             .ok_or_else(|| JobError::State("this job's worktree is gone".into()))?;
         let message = format!("pitcrew: apply {} by {}", job.card_id, job.cli);
         let approve = |job: &Job| {
-            if job.status == JobStatus::Succeeded {
+            if matches!(job.status, JobStatus::Succeeded | JobStatus::Rejected) {
                 self.store.update(id, |j| j.status = JobStatus::Approved)?;
             }
             Ok::<_, JobError>(())
         };
+        if overriding {
+            self.note(&job, "founder_override", json!({"reviews": job.reviews}))?;
+        }
         if let Some(full) = self.config.verify.full.clone() {
             self.merge_if_green(&job, &wt, &full, &message).await?;
             approve(&job)?;
