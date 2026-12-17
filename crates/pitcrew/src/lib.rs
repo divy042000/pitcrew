@@ -1,5 +1,6 @@
 //! The parts of the `pitcrew` program.
 
+pub mod charter;
 pub mod commands;
 pub mod dashboard;
 pub mod inbox;

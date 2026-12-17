@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::card::Difficulty;
+use crate::card::{CardKind, Difficulty};
 use crate::event::Permission;
 use crate::org::Role;
 
@@ -166,12 +166,41 @@ pub struct Verify {
     pub full: Option<String>,
 }
 
+/// How much an agent may do on its own for one kind of card.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Autonomy {
+    /// Proposals only: agents may plan the work but not start it.
+    L0,
+    /// Agents do the work; every change waits for approval.
+    #[default]
+    L1,
+    /// Low-risk changes are merged without waiting, once the charter is approved.
+    L2,
+}
+
 /// What only a person may change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Charter {
     /// Files and folders whose changes always need you, such as `"docs/legal"`.
     #[serde(default)]
     pub protected: Vec<String>,
+    /// Autonomy by kind of card. A kind that isn't listed is `L1`.
+    #[serde(default)]
+    pub autonomy: BTreeMap<CardKind, Autonomy>,
+    /// Weekly token allowance by worker, used to keep work inside what you want spent.
+    #[serde(default)]
+    pub weekly_tokens: BTreeMap<String, u64>,
+}
+
+impl Charter {
+    /// The autonomy level for `kind`.
+    #[must_use]
+    pub fn autonomy_of(&self, kind: CardKind) -> Autonomy {
+        self.autonomy.get(&kind).copied().unwrap_or_default()
+    }
 }
 
 /// Log settings.
@@ -456,6 +485,22 @@ mod tests {
         assert_eq!(loaded.warnings, Vec::<String>::new());
         let bad = org.replace("agy:flash", "claude:haiku");
         assert!(error(&bad).contains("turn it on"));
+    }
+
+    #[test]
+    fn autonomy_defaults_to_l1_and_reads_each_kind() {
+        let c = Config::from_toml("[charter.autonomy]\ntests = \"L2\"\ndocs = \"L0\"")
+            .unwrap()
+            .config
+            .charter;
+        assert_eq!(c.autonomy_of(CardKind::Tests), Autonomy::L2);
+        assert_eq!(c.autonomy_of(CardKind::Docs), Autonomy::L0);
+        assert_eq!(c.autonomy_of(CardKind::Feature), Autonomy::L1);
+        let weekly = Config::from_toml("[charter.weekly_tokens]\ncodex = 5000000")
+            .unwrap()
+            .config;
+        assert_eq!(weekly.charter.weekly_tokens["codex"], 5_000_000);
+        assert!(Config::from_toml("[charter.autonomy]\ntests = \"L9\"").is_err());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use pitcrew_core::config::BUILT_IN_CLIS;
 use pitcrew_core::ledger::summarize;
-use pitcrew_core::{Config, LoadedConfig};
+use pitcrew_core::{CardKind, Config, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::probe::probe_cli;
 use pitcrew_runners::{ExternalRunner, Runner, SignedIn};
@@ -18,6 +18,7 @@ use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
+use crate::charter;
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
 use crate::mcp::HubServer;
@@ -26,11 +27,12 @@ use crate::mcp::HubServer;
 pub const CONFIG_FILE: &str = "pitcrew.toml";
 
 /// Lines `init` makes sure `.gitignore` holds.
-const IGNORED: [&str; 5] = [
+const IGNORED: [&str; 6] = [
     ".pitcrew/worktrees/",
     ".pitcrew/logs/",
     ".pitcrew/results/",
     ".pitcrew/paused",
+    ".pitcrew/charter.approved",
     ".pitcrew/pitcrew.db*",
 ];
 
@@ -497,6 +499,37 @@ pub fn gc(dir: &Path, days: u64, out: &mut impl Write) -> Result<()> {
         writeln!(out, "removed {}", path.display())?;
     }
     writeln!(out, "{} worktree(s) removed", removed.len())?;
+    Ok(())
+}
+
+/// Records the charter as it is now as approved, and shows what it allows.
+pub fn charter_approve(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    charter::approve(repo.root())?;
+    writeln!(out, "charter approved. What agents may do on their own:")?;
+    for kind in CardKind::ALL {
+        let level = loaded.config.charter.autonomy_of(kind);
+        writeln!(out, "  {:<9} {level:?}", kind.as_str())?;
+    }
+    writeln!(
+        out,
+        "\nL0 proposals only, L1 work waits for approval, L2 low-risk changes merge by themselves.\n\
+         Editing {CONFIG_FILE} or .pitcrew/brain/charter.md cancels this approval."
+    )?;
+    Ok(())
+}
+
+/// Says whether the charter is approved as it stands.
+pub fn charter_status(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, _) = open(dir)?;
+    if charter::approved(repo.root())? {
+        writeln!(out, "approved")?;
+    } else {
+        writeln!(
+            out,
+            "not approved: review {CONFIG_FILE}, then run `pitcrew charter approve`"
+        )?;
+    }
     Ok(())
 }
 

@@ -67,6 +67,31 @@ pub enum CardKind {
     Chore,
 }
 
+impl CardKind {
+    /// Every kind, in the order shown to people.
+    pub const ALL: [Self; 6] = [
+        Self::Feature,
+        Self::Fix,
+        Self::Tests,
+        Self::Docs,
+        Self::Refactor,
+        Self::Chore,
+    ];
+
+    /// The name used in files.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Feature => "feature",
+            Self::Fix => "fix",
+            Self::Tests => "tests",
+            Self::Docs => "docs",
+            Self::Refactor => "refactor",
+            Self::Chore => "chore",
+        }
+    }
+}
+
 /// An interface fixed before coding, so that cards done side by side fit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Contract {

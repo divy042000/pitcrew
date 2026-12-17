@@ -61,6 +61,11 @@ enum Command {
         #[arg(long)]
         job: Option<String>,
     },
+    /// Approve what agents may do on their own.
+    Charter {
+        #[command(subcommand)]
+        action: CharterAction,
+    },
     /// Work with `pitcrew.toml`.
     Config {
         #[command(subcommand)]
@@ -91,6 +96,14 @@ enum Command {
         /// Which shell.
         shell: Shell,
     },
+}
+
+#[derive(Subcommand)]
+enum CharterAction {
+    /// Approve the charter as it is now.
+    Approve,
+    /// Say whether the charter is approved.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -128,6 +141,10 @@ async fn main() -> anyhow::Result<()> {
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
         Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,
+        Command::Charter { action } => match action {
+            CharterAction::Approve => commands::charter_approve(&dir, &mut out)?,
+            CharterAction::Status => commands::charter_status(&dir, &mut out)?,
+        },
         Command::Config {
             action: ConfigAction::Check,
         } => {

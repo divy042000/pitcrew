@@ -148,3 +148,37 @@ fn plugin_files_are_valid_json() {
     let servers = fs::read_to_string(root.join(".mcp.json")).unwrap();
     assert!(servers.contains("\"mcp\""));
 }
+
+#[test]
+fn any_edit_cancels_the_charter_approval() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let status = |dir: &Path| text(&run(dir, &["charter", "status"]));
+    assert!(status(dir.path()).contains("not approved"));
+
+    let approved = run(dir.path(), &["charter", "approve"]);
+    assert!(approved.status.success(), "{}", text(&approved));
+    assert!(text(&approved).contains("feature"), "{}", text(&approved));
+    assert!(status(dir.path()).starts_with("approved"));
+
+    let config = dir.path().join("pitcrew.toml");
+    let text_now = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{text_now}\n# edited\n")).unwrap();
+    assert!(status(dir.path()).contains("not approved"));
+
+    // The charter document counts too.
+    run(dir.path(), &["charter", "approve"]);
+    assert!(status(dir.path()).starts_with("approved"));
+    let doc = dir.path().join(".pitcrew/brain");
+    fs::create_dir_all(&doc).unwrap();
+    fs::write(doc.join("charter.md"), "never touch billing").unwrap();
+    assert!(status(dir.path()).contains("not approved"));
+}
+
+#[test]
+fn the_approval_stays_out_of_git() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+    let ignore = fs::read_to_string(dir.path().join(".gitignore")).unwrap();
+    assert!(ignore.lines().any(|l| l == ".pitcrew/charter.approved"));
+}

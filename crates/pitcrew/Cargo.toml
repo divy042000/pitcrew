@@ -23,6 +23,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "
 ulid = "3.0.0"
 rmcp = { version = "3.15.0", features = ["server", "transport-io", "macros"] }
 clap_complete = "4.6.12"
+sha2 = "0.11.3"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 
 [dev-dependencies]

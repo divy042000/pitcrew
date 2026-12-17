@@ -13,7 +13,9 @@ pub mod risk;
 pub mod verify;
 
 pub use card::{Acceptance, CardError, CardKind, Contract, Difficulty, Risk, Target, TaskCard};
-pub use config::{Config, ConfigError, LoadedConfig, RoutePick, RunnerConfig, Verify};
+pub use config::{
+    Autonomy, Charter, Config, ConfigError, LoadedConfig, RoutePick, RunnerConfig, Verify,
+};
 pub use event::{ErrorCode, Event, Permission, Usage};
 pub use job::{Job, JobStatus, Purpose, TransitionError};
 pub use ledger::LedgerEntry;

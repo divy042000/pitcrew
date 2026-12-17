@@ -83,3 +83,30 @@ reports_to = "lead"
 ```
 
 The `[routing]` section is read but not used until automatic routing is built.
+
+## Charter and autonomy
+
+The charter says what agents may do without asking you. It is the part of `pitcrew.toml` that only
+you should change.
+
+```toml
+[charter]
+protected = ["docs/legal"]          # changes here always need you
+
+[charter.autonomy]                  # by kind of card; a kind that isn't listed is L1
+tests = "L2"
+docs = "L2"
+feature = "L1"
+chore = "L0"
+
+[charter.weekly_tokens]             # how much you are willing to spend per worker each week
+codex = 5000000
+```
+
+- **L0**: agents may plan the work but not start it.
+- **L1**: agents do the work; every change waits for approval.
+- **L2**: low-risk changes are merged without waiting, once you have approved the charter.
+
+Autonomy only takes effect after `pitcrew charter approve`. The approval is a fingerprint of
+`pitcrew.toml` and `.pitcrew/brain/charter.md`, so any edit to either cancels it until you
+approve again. `pitcrew charter status` says where things stand.
