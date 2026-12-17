@@ -9,6 +9,7 @@ pub mod event;
 pub mod job;
 pub mod ledger;
 pub mod org;
+pub mod quota;
 pub mod review;
 pub mod risk;
 pub mod trust;
