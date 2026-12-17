@@ -31,8 +31,9 @@ keep your hub's own permission prompts on.
 ## Dashboard
 
 `pitcrew dashboard` prints an address to open in your browser. The page shows what waits for your
-approval, every job, how each worker has done, and your organisation chart. It can't change
-anything, and it stops when you stop the command.
+approval, every job, how each worker has done, and your organisation chart. You can merge or reject
+a waiting change (a rejection's reason is told to the next attempt) and pause or resume new jobs
+from it. It stops when you stop the command.
 
 ## Ledger
 

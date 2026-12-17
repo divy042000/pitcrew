@@ -12,7 +12,7 @@
   @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } }
 </style>
 <h1>pitcrew</h1>
-<p id="state">loading…</p>
+<p><span id="state">loading…</span> <button id="pause" hidden></button> <span id="note"></span></p>
 <h2>Waiting for you</h2><table id="inbox"></table>
 <h2>Jobs</h2><table id="jobs"></table>
 <h2>Workers</h2><table id="stats"></table>
@@ -28,8 +28,38 @@ function table(id, heads, rows) {
   // textContent only: card text and summaries come from models.
   for (const row of rows) {
     const tr = t.insertRow();
-    for (const v of row) tr.insertCell().textContent = v ?? "-";
+    for (const v of row) {
+      const cell = tr.insertCell();
+      if (v && typeof v === "object" && v.buttons) {
+        for (const b of v.buttons) {
+          const button = cell.appendChild(document.createElement("button"));
+          button.textContent = b.label;
+          button.onclick = b.run;
+        }
+      } else cell.textContent = v ?? "-";
+    }
   }
+}
+// Every change goes through a POST with the token in a header.
+async function post(path, body) {
+  const note = document.getElementById("note");
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  note.textContent = res.ok ? "" : await res.text();
+  refresh();
+}
+function decide(job, action) {
+  return () => {
+    if (action === "reject") {
+      const reason = prompt("Why? The worker is told on the next attempt.");
+      if (reason === null) return;
+      return post("/api/decide", { job_id: job, action, reason });
+    }
+    if (confirm("Merge this change into your branch?")) return post("/api/decide", { job_id: job, action });
+  };
 }
 async function refresh() {
   const status = document.getElementById("state");
@@ -38,8 +68,13 @@ async function refresh() {
     if (!res.ok) throw new Error(res.status);
     const s = await res.json();
     status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
-    table("inbox", ["Job", "Card", "Worker", "Risk", "Check"],
-      s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; ")]));
+    const toggle = document.getElementById("pause");
+    toggle.hidden = false;
+    toggle.textContent = s.paused ? "Resume" : "Pause";
+    toggle.onclick = () => post("/api/pause", { paused: !s.paused });
+    table("inbox", ["Job", "Card", "Worker", "Risk", "Check", ""],
+      s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; "),
+        { buttons: [{ label: "Merge", run: decide(j.id, "apply") }, { label: "Reject", run: decide(j.id, "reject") }] }]));
     table("jobs", ["Card", "Worker", "Try", "Status", "Note"],
       s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.status, j.note]));
     table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],

@@ -41,7 +41,7 @@ const IGNORED: [&str; 6] = [
 ];
 
 /// The repository containing `dir` and its configuration.
-fn open(dir: &Path) -> Result<(Repo, LoadedConfig)> {
+pub(crate) fn open(dir: &Path) -> Result<(Repo, LoadedConfig)> {
     let repo = Repo::discover(dir)?;
     let path = repo.root().join(CONFIG_FILE);
     let text = match fs::read_to_string(&path) {

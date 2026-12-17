@@ -1,7 +1,8 @@
-//! A read-only web page about one project, for this computer only.
+//! A web page about one project, for this computer only.
 //!
 //! It listens on the loopback address, and every request must carry the token
-//! printed at launch.
+//! printed at launch. The page can approve, reject and pause; those requests
+//! (POST) must carry the token in a header, be JSON, and come from this page.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -9,11 +10,12 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse as _, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::{Config, JobStatus};
 use pitcrew_git::Repo;
@@ -23,7 +25,7 @@ use tokio::net::TcpListener;
 use ulid::Ulid;
 
 use crate::inbox;
-use crate::jobs::PAUSE_FILE;
+use crate::jobs::{Approver, JobManager, PAUSE_FILE};
 
 const PAGE: &str = include_str!("dashboard.html");
 const TOKEN_HEADER: &str = "x-pitcrew-token";
@@ -80,6 +82,8 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/state", get(state))
+        .route("/api/decide", post(decide))
+        .route("/api/pause", post(pause))
         .layer(middleware::from_fn_with_state(project.clone(), guard))
         .with_state(project)
 }
@@ -124,6 +128,100 @@ async fn guard(State(project): State<Arc<Project>>, request: Request, next: Next
         ),
     );
     response
+}
+
+/// Why a POST isn't accepted. Run after `guard`, which has checked the host.
+fn post_refused(project: &Project, headers: &HeaderMap) -> Option<StatusCode> {
+    // The token in a header only: a link or an image tag from another site can't set one.
+    let token = headers
+        .get(TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == project.token);
+    if !token {
+        return Some(StatusCode::FORBIDDEN);
+    }
+    // A page elsewhere that sends this type must first ask permission, and is refused.
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|t| t.trim() == "application/json")
+        });
+    if !json {
+        return Some(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let ours = [
+            format!("http://127.0.0.1:{}", project.port),
+            format!("http://localhost:{}", project.port),
+        ];
+        if !ours.iter().any(|o| origin.to_str().is_ok_and(|v| v == o)) {
+            return Some(StatusCode::FORBIDDEN);
+        }
+    }
+    None
+}
+
+#[derive(serde::Deserialize)]
+struct Decision {
+    job_id: String,
+    action: String,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Approves (merges) or rejects a waiting change, as the founder.
+async fn decide(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(decision) = serde_json::from_slice::<Decision>(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "expected {job_id, action, reason?}",
+        )
+            .into_response();
+    };
+    let Ok(id) = Ulid::from_string(&decision.job_id) else {
+        return (StatusCode::BAD_REQUEST, "job_id is not a job id").into_response();
+    };
+    let result = async {
+        let (repo, loaded) = crate::commands::open(project.repo.root())?;
+        let jobs = JobManager::open(repo, loaded.config, Vec::new())?;
+        match decision.action.as_str() {
+            "apply" => jobs.apply(id, Approver::Founder).await?,
+            "reject" => jobs.reject(id, decision.reason.as_deref().unwrap_or_default())?,
+            other => anyhow::bail!("action must be apply or reject, not `{other}`"),
+        }
+        anyhow::Ok(decision.action.clone())
+    }
+    .await;
+    match result {
+        Ok(action) => Json(json!({"done": action})).into_response(),
+        Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PauseRequest {
+    paused: bool,
+}
+
+/// Stops new jobs from starting, or lets them start again.
+async fn pause(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(request) = serde_json::from_slice::<PauseRequest>(&body) else {
+        return (StatusCode::BAD_REQUEST, "expected {paused: true|false}").into_response();
+    };
+    let mut sink = Vec::new();
+    match crate::commands::set_paused(project.repo.root(), request.paused, &mut sink) {
+        Ok(()) => Json(json!({"paused": request.paused})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn state(State(project): State<Arc<Project>>) -> Response {

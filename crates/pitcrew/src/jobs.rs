@@ -684,6 +684,11 @@ impl JobManager {
     /// What went wrong with a job, in words a worker can act on.
     fn feedback_for(&self, job: &Job) -> String {
         let mut lines = Vec::new();
+        lines.extend(
+            job.rejected_because
+                .iter()
+                .map(|why| format!("The founder rejected it: {why}")),
+        );
         for review in job.reviews.iter().filter(|r| !r.approve) {
             lines.extend(
                 review
@@ -2057,6 +2062,25 @@ impl JobManager {
                 job.risk_reasons.join("; ")
             )));
         }
+        Ok(())
+    }
+
+    /// The founder turns down a change that is waiting. The reason is told to
+    /// the next attempt at the card.
+    pub fn reject(&self, id: Ulid, reason: &str) -> Result<(), JobError> {
+        let job = self.store.get(id)?;
+        if job.purpose == Purpose::Review || job.status != JobStatus::Succeeded {
+            return Err(JobError::State(format!(
+                "job {id} is {}; only a successful build can be rejected",
+                job.status.as_str()
+            )));
+        }
+        let reason = clip(reason.trim(), 2_000);
+        let job = self.store.update(id, |j| {
+            j.status = JobStatus::Rejected;
+            j.rejected_because = (!reason.is_empty()).then(|| reason.clone());
+        })?;
+        self.note(&job, "rejected", json!({"by": "founder", "reason": reason}))?;
         Ok(())
     }
 

@@ -60,3 +60,147 @@ async fn it_listens_on_the_loopback_address_only() {
     assert!(dashboard.address().unwrap().ip().is_loopback());
     assert!(dashboard.url().starts_with("http://127.0.0.1:"));
 }
+
+async fn post(
+    dir: &std::path::Path,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, String) {
+    let app = router(Repo::discover(dir).unwrap(), "secret".into(), 4000);
+    let mut request = Request::post(uri).header("host", "127.0.0.1:4000");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+const GOOD: [(&str, &str); 2] = [
+    ("x-pitcrew-token", "secret"),
+    ("content-type", "application/json"),
+];
+
+/// A project with one successful job waiting.
+async fn waiting() -> (
+    tempfile::TempDir,
+    std::sync::Arc<pitcrew::jobs::JobManager>,
+    String,
+) {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    jobs.create_card(&card("D-1", "git cat-file -e HEAD:out.txt"))
+        .unwrap();
+    let id = jobs.delegate("D-1", "codex", None).unwrap().id;
+    jobs.wait(id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
+    (dir, jobs, id.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_needs_the_header_token_json_and_our_own_origin() {
+    let (dir, jobs, id) = waiting().await;
+    let body = format!(r#"{{"job_id":"{id}","action":"apply"}}"#);
+    let attempts = [
+        (
+            "token in the query only",
+            vec![("content-type", "application/json")],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "wrong token",
+            vec![
+                ("x-pitcrew-token", "nope"),
+                ("content-type", "application/json"),
+            ],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "another site's origin",
+            vec![GOOD[0], GOOD[1], ("origin", "https://evil.example")],
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "a form content type",
+            vec![
+                GOOD[0],
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ),
+        (
+            "plain text",
+            vec![GOOD[0], ("content-type", "text/plain")],
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        ),
+    ];
+    for (what, headers, expected) in attempts {
+        let (status, _) = post(dir.path(), "/api/decide?token=secret", &headers, &body).await;
+        assert_eq!(status, expected, "{what}");
+    }
+    // Nothing was merged by any of them.
+    let job = jobs.result(id.parse().unwrap()).unwrap();
+    assert_eq!(job.status, pitcrew_core::JobStatus::Succeeded);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_founder_can_merge_a_waiting_change_from_the_page() {
+    let (dir, jobs, id) = waiting().await;
+    let mut headers = GOOD.to_vec();
+    headers.push(("origin", "http://127.0.0.1:4000"));
+    let body = format!(r#"{{"job_id":"{id}","action":"apply"}}"#);
+    let (status, text) = post(dir.path(), "/api/decide", &headers, &body).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(
+        jobs.result(id.parse().unwrap()).unwrap().status,
+        pitcrew_core::JobStatus::Merged
+    );
+    // An unknown action or job is refused, not guessed at.
+    let (status, _) = post(
+        dir.path(),
+        "/api/decide",
+        &GOOD,
+        r#"{"job_id":"x","action":"apply"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejection_keeps_its_reason_for_the_next_attempt() {
+    let (dir, jobs, id) = waiting().await;
+    let body = format!(r#"{{"job_id":"{id}","action":"reject","reason":"use the other API"}}"#);
+    let (status, text) = post(dir.path(), "/api/decide", &GOOD, &body).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let job = jobs.result(id.parse().unwrap()).unwrap();
+    assert_eq!(job.status, pitcrew_core::JobStatus::Rejected);
+    // Only a waiting change can be rejected.
+    let (status, _) = post(dir.path(), "/api/decide", &GOOD, &body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_can_pause_and_resume() {
+    let (dir, _jobs) = project("", vec![]);
+    let paused = dir.path().join(".pitcrew/paused");
+    let (status, _) = post(dir.path(), "/api/pause", &GOOD, r#"{"paused":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(paused.exists());
+    let (status, _) = post(dir.path(), "/api/pause", &GOOD, r#"{"paused":false}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!paused.exists());
+    let (status, _) = post(
+        dir.path(),
+        "/api/pause",
+        &[("content-type", "application/json")],
+        r#"{"paused":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!paused.exists());
+}

@@ -208,7 +208,7 @@ These commands exist in the code today. None can be installed until there is a r
 | `pitcrew apply <job>` | Merges one job's change into your branch. High-risk changes can only be merged this way. |
 | `pitcrew digest` | Shows what needs you and what happened lately. |
 | `pitcrew pause` and `pitcrew resume` | Stop new jobs from starting, and let them start again. |
-| `pitcrew dashboard` | Opens a read-only page on your own computer with jobs, results and the org chart. |
+| `pitcrew dashboard` | Opens a page on your own computer with jobs, results and the org chart, where you can merge, reject and pause. |
 | `pitcrew logs`, `config check`, `gc` | Print the run log, check `pitcrew.toml`, and remove old worktrees. |
 | `pitcrew mcp` | Serves the hub tools; your hub CLI runs this. |
 
