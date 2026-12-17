@@ -541,3 +541,33 @@ async fn a_model_weight_scales_what_is_counted() {
         vec![2000.0]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merge_is_remembered_and_five_of_them_become_a_hint() {
+    let (dir, jobs) = project("[brain]\nbundle = true\n", vec![writer("codex")]);
+    let recipes = dir.path().join(".pitcrew/brain/recipes/feature.jsonl");
+    let hint = "Similar cards were done by";
+    for n in 1..=5 {
+        let id = format!("H-{n}");
+        let mut c = card(&id, "git cat-file -e HEAD:out.txt");
+        c.files_in_scope = vec!["out.txt".into()];
+        jobs.create_card(&c).unwrap();
+        let job = jobs.delegate(&id, "codex", None).unwrap().id;
+        jobs.wait(job, WAIT).await.unwrap();
+        // The same file in every card would conflict, so merge before the next.
+        jobs.apply(job, Approver::Founder).await.unwrap();
+        let lines = fs::read_to_string(&recipes).unwrap().lines().count();
+        assert_eq!(lines, n);
+    }
+    // Worker prompts only mention it once there are five recipes.
+    let author = writer("codex");
+    let (second, other) = project("[brain]\nbundle = true\n", vec![author.clone()]);
+    let brain = second.path().join(".pitcrew/brain/recipes");
+    fs::create_dir_all(&brain).unwrap();
+    fs::copy(&recipes, brain.join("feature.jsonl")).unwrap();
+    other.create_card(&card("H-9", CHECK)).unwrap();
+    let id = other.delegate("H-9", "codex", None).unwrap().id;
+    other.wait(id, WAIT).await.unwrap();
+    let seen = author.requests.lock().unwrap();
+    assert!(seen[0].prompt.contains(hint), "{}", seen[0].prompt);
+}

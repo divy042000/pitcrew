@@ -239,3 +239,8 @@ plausible pass rate from that record (Thompson sampling, so entries with little 
 tried), and divides by the tokens the entry usually spends. The choice is written to the log as
 `learned_pick`. Turn it on only after the ledger has some history; it has not been measured against
 the plain order yet.
+
+Each merged card is also remembered in `.pitcrew/brain/recipes/<kind>.jsonl` (who did it, at what
+difficulty, with how many tokens, in which files). With `[brain] bundle = true`, once five cards of a
+kind have merged, a worker's bundle gains one line such as "Similar cards were done by codex:small
+touching src/api, tests."

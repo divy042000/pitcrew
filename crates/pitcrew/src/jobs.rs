@@ -1160,6 +1160,26 @@ impl JobManager {
         let _ = write_board(&self.brain(), &entries);
     }
 
+    /// Keeps what worked for this kind of card, for the hints in later bundles.
+    fn remember(&self, job: &Job) {
+        let Ok(card) = self.card(&job.card_id) else {
+            return;
+        };
+        let tokens = job
+            .usage
+            .input_tokens
+            .map(|i| i.saturating_add(job.usage.output_tokens.unwrap_or(0)));
+        let recipe = pitcrew_brain::recipes::Recipe {
+            cli: job.cli.clone(),
+            model: job.model.clone(),
+            role: job.role.clone(),
+            difficulty: format!("{:?}", card.difficulty).to_ascii_lowercase(),
+            tokens,
+            files_in_scope: card.files_in_scope.clone(),
+        };
+        let _ = pitcrew_brain::recipes::record(&self.brain(), card.kind.as_str(), &recipe);
+    }
+
     /// Saves what a merged job did, for the cards that depend on it.
     fn summarise(&self, job: &Job, files: &[String]) {
         let title = self.card(&job.card_id).map(|c| c.title).unwrap_or_default();
@@ -2183,6 +2203,7 @@ impl JobManager {
         }
         self.finish(id, |j| j.status = JobStatus::Merged)?;
         self.summarise(&job, &files);
+        self.remember(&job);
         self.repo.remove(&wt)?;
         Ok(())
     }

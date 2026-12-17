@@ -55,6 +55,10 @@ pub fn build(brain: &Path, index: &Index, card: &TaskCard, budget_tokens: usize)
             items.push((path, text));
         }
     }
+    let recipes = crate::recipes::read(brain, card.kind.as_str());
+    if let Some(text) = crate::recipes::hint(&recipes) {
+        items.push(("hint".to_string(), text));
+    }
     let file_of = |label: &str| label.split('#').next().unwrap_or(label).to_string();
     let asked = format!("{} {}", card.title, card.goal);
     let mut hits = 0;
