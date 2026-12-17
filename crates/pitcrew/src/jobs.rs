@@ -13,8 +13,8 @@ use pitcrew_core::review::parse_verdict;
 use pitcrew_core::risk::{Change, classify, is_within};
 use pitcrew_core::verify;
 use pitcrew_core::{
-    Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Purpose, Review, Risk,
-    TaskCard, Usage,
+    Autonomy, Config, ErrorCode, Event, Job, JobStatus, LedgerEntry, Permission, Purpose, Review,
+    Risk, TaskCard, Usage,
 };
 use pitcrew_git::{DiffStat, GitError, Repo, WORKTREE_DIR, Worktree};
 use pitcrew_runners::probe::find_program;
@@ -163,6 +163,9 @@ pub enum Approver {
     Hub,
     /// A person, at the command line.
     Founder,
+    /// The charter, for a kind of work the founder has trusted. It meets the
+    /// hub's rules and nothing looser.
+    Policy,
 }
 
 /// What the hub is told about a job. Never the full transcript.
@@ -211,6 +214,9 @@ pub struct JobManager {
     active: Mutex<HashMap<Ulid, watch::Sender<bool>>>,
     /// Workers at a usage limit, with when each may be used again.
     limited: Mutex<HashMap<String, u64>>,
+    /// The charter as it was when this process started. Autonomy only counts
+    /// while the approved charter is still exactly this one.
+    charter: Option<String>,
 }
 
 impl JobManager {
@@ -222,6 +228,7 @@ impl JobManager {
     ) -> Result<Arc<Self>, JobError> {
         let home = repo.root().join(".pitcrew");
         fs::create_dir_all(home.join("brain/cards"))?;
+        let charter = crate::charter::digest(repo.root()).ok();
         let store = Store::open(&home.join("pitcrew.db"))?;
         let log = RunLog::open(&home.join("logs"))?;
         let runners: BTreeMap<_, _> = runners
@@ -244,6 +251,7 @@ impl JobManager {
             slots,
             active: Mutex::default(),
             limited: Mutex::default(),
+            charter,
         }))
     }
 
@@ -642,6 +650,13 @@ impl JobManager {
         let card = self.card(card_id)?;
         // Checked again because the card file may have been edited by hand.
         self.allowed(&card)?;
+        if self.config.charter.autonomy_of(card.kind) == Autonomy::L0 {
+            return Err(JobError::Card(format!(
+                "cards of kind `{}` are proposals only (L0 in [charter.autonomy]); \
+                 the founder does this work or raises the level",
+                card.kind.as_str()
+            )));
+        }
         let runner = self.worker(cli)?;
         if purpose == Purpose::Build && !card.frozen_tests.is_empty() {
             let merged = self
@@ -1137,7 +1152,45 @@ impl JobManager {
             j.summary = forbidden
                 .or(outcome.final_text)
                 .map(|t| clip(&t, SUMMARY_CHARS));
-        })
+        })?;
+        if status == JobStatus::Succeeded {
+            self.auto_merge(job.id, card).await;
+        }
+        Ok(())
+    }
+
+    /// Merges a finished change by itself when the founder's approved charter
+    /// trusts this kind of work and the change is low risk. Never an error: a
+    /// change that isn't merged just waits in the inbox.
+    async fn auto_merge(&self, id: Ulid, card: &TaskCard) {
+        if self.config.charter.autonomy_of(card.kind) != Autonomy::L2 {
+            return;
+        }
+        let root = self.repo.root();
+        let trusted = crate::charter::approved(root).unwrap_or(false)
+            && crate::charter::digest(root).ok() == self.charter;
+        let low = self
+            .store
+            .get(id)
+            .is_ok_and(|j| j.risk == Some(Risk::Low) && j.status == JobStatus::Succeeded);
+        let verdict = if !trusted {
+            Err("the charter isn't approved as this pitcrew started it".to_string())
+        } else if !low {
+            Err("the change isn't low risk".to_string())
+        } else {
+            self.apply(id, Approver::Policy)
+                .await
+                .map_err(|e| e.to_string())
+        };
+        let Ok(job) = self.store.get(id) else {
+            return;
+        };
+        let (kind, data) = match verdict {
+            Ok(()) => ("auto_merge", json!({"kind": card.kind})),
+            Err(why) => ("auto_merge_skipped", json!({"kind": card.kind, "why": why})),
+        };
+        // A lost log line must not change what happened to the change.
+        let _ = self.note(&job, kind, data);
     }
 
     fn results_path(&self, id: Ulid) -> Result<PathBuf, JobError> {

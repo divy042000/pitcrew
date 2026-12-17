@@ -51,6 +51,8 @@ pub fn project_with(
     } else {
         format!("{config}\n[verify]\nallow = [\"git cat-file\"]")
     };
+    // The charter is approved against the file on disk.
+    fs::write(dir.path().join("pitcrew.toml"), &config).unwrap();
     let config = Config::from_toml(&config).unwrap().config;
     let runners = runners(&config);
     let manager = JobManager::open(Repo::discover(dir.path()).unwrap(), config, runners).unwrap();

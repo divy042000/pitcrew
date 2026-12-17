@@ -110,3 +110,13 @@ codex = 5000000
 Autonomy only takes effect after `pitcrew charter approve`. The approval is a fingerprint of
 `pitcrew.toml` and `.pitcrew/brain/charter.md`, so any edit to either cancels it until you
 approve again. `pitcrew charter status` says where things stand.
+
+An `L2` kind merges by itself only when all of these hold:
+
+- the charter is approved, and is still exactly the one that was approved when pitcrew started
+  (edit and re-approve while it runs, and it waits until you restart pitcrew);
+- the change is rated low risk, and it passed its checks;
+- no reviewer rejected it. Medium and high risk changes always wait, as before.
+
+Each automatic merge is written to the log as `auto_merge`; one that was held back as
+`auto_merge_skipped`, with the reason.
