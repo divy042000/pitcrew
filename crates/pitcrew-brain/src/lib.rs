@@ -1,6 +1,8 @@
 //! Shared project memory for pitcrew: a work board and short summaries of what
 //! finished cards did, kept as plain files every CLI can read.
 
+pub mod map;
+
 use std::fs;
 use std::io;
 use std::path::Path;
