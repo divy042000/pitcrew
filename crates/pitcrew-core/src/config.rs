@@ -19,6 +19,17 @@ pub const BUILT_IN_CLIS: [&str; 3] = ["claude", "codex", "agy"];
 /// Route entry meaning "the hub keeps this work".
 pub const HUB_ROUTE: &str = "hub";
 
+/// The company behind a built-in CLI.
+#[must_use]
+pub fn built_in_vendor(cli: &str) -> Option<&'static str> {
+    match cli {
+        "claude" => Some("anthropic"),
+        "codex" => Some("openai"),
+        "agy" => Some("google"),
+        _ => None,
+    }
+}
+
 /// Settings for one worker CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RunnerConfig {
@@ -34,6 +45,10 @@ pub struct RunnerConfig {
     /// Command for a runner that isn't built in.
     #[serde(default)]
     pub command: Option<Vec<String>>,
+    /// Company behind a runner that isn't built in, such as `"mistral"`. Used to
+    /// keep approvals independent.
+    #[serde(default)]
+    pub vendor: Option<String>,
 }
 
 fn default_parallel() -> u32 {
@@ -47,6 +62,7 @@ impl Default for RunnerConfig {
             path: None,
             max_parallel: default_parallel(),
             command: None,
+            vendor: None,
         }
     }
 }
@@ -256,6 +272,19 @@ impl Config {
         Ok(LoadedConfig { config, warnings })
     }
 
+    /// The vendor of a runner: the built-in one, else `runners.<name>.vendor`,
+    /// else the runner's own name.
+    #[must_use]
+    pub fn vendor(&self, cli: &str) -> String {
+        if let Some(vendor) = built_in_vendor(cli) {
+            return vendor.to_string();
+        }
+        self.runners
+            .get(cli)
+            .and_then(|r| r.vendor.clone())
+            .unwrap_or_else(|| cli.to_string())
+    }
+
     /// The settings for `name`, with defaults filled in.
     #[must_use]
     pub fn runner(&self, name: &str) -> RunnerConfig {
@@ -324,6 +353,11 @@ impl Config {
         for (name, runner) in &self.runners {
             if runner.max_parallel == 0 {
                 return invalid(format!("runners.{name}.max_parallel must be at least 1"));
+            }
+            if runner.vendor.is_some() && BUILT_IN_CLIS.contains(&name.as_str()) {
+                return invalid(format!(
+                    "runners.{name}.vendor can't be changed for a built-in CLI"
+                ));
             }
             if !BUILT_IN_CLIS.contains(&name.as_str())
                 && runner.command.as_ref().is_none_or(Vec::is_empty)
@@ -422,6 +456,21 @@ mod tests {
         assert_eq!(loaded.warnings, Vec::<String>::new());
         let bad = org.replace("agy:flash", "claude:haiku");
         assert!(error(&bad).contains("turn it on"));
+    }
+
+    #[test]
+    fn vendors_are_known_for_built_ins_and_configurable() {
+        let c = Config::from_toml(
+            "[runners.mine]\ncommand = [\"x\"]\nvendor = \"acme\"\n[runners.other]\ncommand = [\"y\"]",
+        )
+        .unwrap()
+        .config;
+        assert_eq!(c.vendor("claude"), "anthropic");
+        assert_eq!(c.vendor("codex"), "openai");
+        assert_eq!(c.vendor("agy"), "google");
+        assert_eq!(c.vendor("mine"), "acme");
+        assert_eq!(c.vendor("other"), "other");
+        insta::assert_snapshot!(error("[runners.codex]\nvendor = \"acme\""));
     }
 
     #[test]
