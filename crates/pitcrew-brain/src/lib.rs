@@ -1,12 +1,13 @@
 //! Shared project memory for pitcrew: a work board and short summaries of what
 //! finished cards did, kept as plain files every CLI can read.
 
+pub mod bundle;
 pub mod map;
 pub mod search;
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,23 @@ pub struct BoardEntry {
     pub status: String,
     /// The job.
     pub job_id: String,
+}
+
+/// A brain file named by a card or a search hit, such as `prd.md#orders` or
+/// `brain/summaries/C-1.md`. `None` if it doesn't exist or isn't inside the brain.
+#[must_use]
+pub fn read(brain: &Path, reference: &str) -> Option<String> {
+    let reference = reference.strip_prefix("brain/").unwrap_or(reference);
+    let file = Path::new(reference.split('#').next()?);
+    if !file.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let brain = brain.canonicalize().ok()?;
+    // Resolving links keeps a link inside the brain from reaching outside it.
+    let path = brain.join(file).canonicalize().ok()?;
+    path.starts_with(&brain)
+        .then(|| fs::read_to_string(path).ok())
+        .flatten()
 }
 
 /// Writes a file so that a reader never sees half of it.

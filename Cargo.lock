@@ -838,6 +838,7 @@ dependencies = [
 name = "pitcrew-brain"
 version = "0.1.0"
 dependencies = [
+ "pitcrew-core",
  "serde",
  "serde_json",
  "tempfile",

@@ -203,6 +203,32 @@ impl Charter {
     }
 }
 
+/// Settings for the shared brain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BrainSettings {
+    /// Give each worker a context bundle (conventions, the card's references,
+    /// interfaces, summaries and search hits) within a token budget. Off until it
+    /// has been measured to help.
+    #[serde(default)]
+    pub bundle: bool,
+    /// The most tokens of context in a bundle.
+    #[serde(default = "default_budget")]
+    pub budget_tokens: usize,
+}
+
+fn default_budget() -> usize {
+    8_000
+}
+
+impl Default for BrainSettings {
+    fn default() -> Self {
+        Self {
+            bundle: false,
+            budget_tokens: default_budget(),
+        }
+    }
+}
+
 /// Log settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Logs {
@@ -232,6 +258,9 @@ pub struct Config {
     /// Log settings.
     #[serde(default)]
     pub logs: Logs,
+    /// Shared brain settings.
+    #[serde(default)]
+    pub brain: BrainSettings,
     /// Commands pitcrew may run.
     #[serde(default)]
     pub verify: Verify,
@@ -260,6 +289,7 @@ impl Default for Config {
             permissions: Permissions::default(),
             routing: Routing::default(),
             logs: Logs::default(),
+            brain: BrainSettings::default(),
             verify: Verify::default(),
             charter: Charter::default(),
             org: BTreeMap::new(),

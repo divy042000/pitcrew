@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -1404,27 +1404,41 @@ impl JobManager {
             .map(|c| format!("{} {}: {}", c.kind, c.name, c.shape))
             .collect();
         section("Keep these interfaces exactly:", &contracts);
+        if let Some(context) = self.bundle(card) {
+            p.push_str(&context);
+            return p;
+        }
         let conventions = "conventions.md".to_string();
         for reference in std::iter::once(&conventions).chain(&card.context_refs) {
-            if let Some(text) = self.brain_text(reference) {
+            if let Some(text) = pitcrew_brain::read(&self.brain(), reference) {
                 let _ = write!(p, "\n--- {reference} ---\n{}\n", clip(&text, REF_CHARS));
             }
         }
         p
     }
 
-    /// A brain file named by a card, if it is inside the brain.
-    fn brain_text(&self, reference: &str) -> Option<String> {
-        let file = Path::new(reference.split('#').next()?);
-        if !file.components().all(|c| matches!(c, Component::Normal(_))) {
+    /// The card's context bundle, when `[brain] bundle` is on and it can be built.
+    fn bundle(&self, card: &TaskCard) -> Option<String> {
+        if !self.config.brain.bundle {
             return None;
         }
-        let brain = self.brain().canonicalize().ok()?;
-        // Resolving links keeps a link inside the brain from reaching outside it.
-        let path = brain.join(file).canonicalize().ok()?;
-        path.starts_with(&brain)
-            .then(|| fs::read_to_string(path).ok())
-            .flatten()
+        let outline = pitcrew_brain::map::outline(self.repo.root()).unwrap_or_default();
+        let index = pitcrew_brain::search::Index::build(&self.brain(), &outline).ok()?;
+        let bundle = pitcrew_brain::bundle::build(
+            &self.brain(),
+            &index,
+            card,
+            self.config.brain.budget_tokens,
+        );
+        let mut text = bundle.text;
+        if !bundle.dropped.is_empty() {
+            let _ = write!(
+                text,
+                "\nMore context exists that didn't fit: {}\n",
+                bundle.dropped.join(", ")
+            );
+        }
+        Some(text)
     }
 
     fn redact(&self, mut data: Value) -> Value {

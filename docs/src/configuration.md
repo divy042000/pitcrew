@@ -139,3 +139,17 @@ edit to `pitcrew.toml`, followed by `pitcrew charter approve`.
 If a merged change turns out to be wrong, `pitcrew flag <job> "what was wrong"` counts it against
 its kind. If that kind is at L2, the command prints the line that lowers it to L1. pitcrew never
 edits `pitcrew.toml` itself, because that would cancel your approval of the charter.
+
+## The brain and context bundles
+
+```toml
+[brain]
+bundle = false          # off until it has been measured to help
+budget_tokens = 8000
+```
+
+With `bundle = true`, each worker is given the smallest useful context instead of every file the
+card names: the project conventions, the card's own references, its interfaces, summaries of the
+cards it depends on, and the best search hits for its title and goal, always in that order so a
+CLI's prompt cache can reuse the start. Whatever doesn't fit in `budget_tokens` is named at the end,
+so the worker knows what exists.

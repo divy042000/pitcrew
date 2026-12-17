@@ -397,3 +397,42 @@ async fn the_board_and_summary_follow_the_work() {
     assert!(summary.contains("- out.txt"), "{summary}");
     assert!(summary.contains("I created out.txt"), "{summary}");
 }
+
+/// The prompt the worker was given for a card whose title is "Add a file".
+async fn prompt_with(config: &str) -> String {
+    let author = writer("codex");
+    let (dir, jobs) = project(config, vec![author.clone()]);
+    let brain = dir.path().join(".pitcrew/brain");
+    fs::write(brain.join("conventions.md"), "Use snake_case.").unwrap();
+    fs::write(
+        brain.join("notes.md"),
+        "How to add a file: put it in out.txt.",
+    )
+    .unwrap();
+    jobs.create_card(&card("P-1", CHECK)).unwrap();
+    let id = jobs.delegate("P-1", "codex", None).unwrap().id;
+    jobs.wait(id, WAIT).await.unwrap();
+    let seen = author.requests.lock().unwrap();
+    seen[0].prompt.clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bundle_adds_search_hits_only_when_turned_on() {
+    let plain = prompt_with("").await;
+    assert!(plain.contains("Use snake_case."), "{plain}");
+    assert!(!plain.contains("brain/notes.md"), "{plain}");
+
+    let bundled = prompt_with("[brain]\nbundle = true\n").await;
+    assert!(bundled.contains("Use snake_case."), "{bundled}");
+    assert!(bundled.contains("--- brain/notes.md ---"), "{bundled}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tiny_budget_names_what_was_left_out() {
+    let prompt = prompt_with("[brain]\nbundle = true\nbudget_tokens = 8\n").await;
+    assert!(
+        prompt.contains("More context exists that didn't fit"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("brain/notes.md"), "{prompt}");
+}
