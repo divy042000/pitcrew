@@ -595,7 +595,8 @@ impl Config {
         let known = |cli: &str| BUILT_IN_CLIS.contains(&cli) || self.runners.contains_key(cli);
         // Claude as a worker is opt-in, whichever CLI is the hub.
         let works = |cli: &str| self.runner(cli).enabled == Some(true);
-        crate::org::check(&self.org, known, works).map_err(ConfigError::Invalid)
+        crate::org::check(&self.org, known, works, |cli| self.vendor(cli))
+            .map_err(ConfigError::Invalid)
     }
 
     fn validate(&self) -> Result<(), ConfigError> {

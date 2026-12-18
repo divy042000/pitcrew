@@ -301,3 +301,44 @@ reports_to = "lead"
 Check the provider's terms before you spread work across accounts. Using
 accounts you own, each for its own work, is yours to decide. Using several to get
 around a usage limit may break the terms and could get the accounts suspended.
+
+### Without Claude: ChatGPT as the hub, Antigravity accounts as workers
+
+Claude is never required. Claude Code is a worker only if you turn it on, and any
+of the three CLIs can be the hub. A setup with ChatGPT's Codex CLI as the hub and
+two Antigravity accounts as workers looks like this:
+
+```toml
+hub = "codex"
+
+[runners.agy-work]
+enabled = true
+vendor = "google"
+command = ["my-agy-wrapper"]
+env = { AGY_PROFILE = "/home/me/.agy-work" }
+
+[runners.agy-home]
+enabled = true
+vendor = "google"
+command = ["my-agy-wrapper"]
+env = { AGY_PROFILE = "/home/me/.agy-home" }
+
+[org.cto]
+kind = "principal"
+staff = ["codex:big"]
+
+[org.lead]
+kind = "lead"
+staff = ["codex:mid"]
+
+[org.sde]
+kind = "engineer"
+staff = ["agy-work:flash", "agy-home:flash"]
+reports_to = "lead"
+```
+
+Run `pitcrew init --hub codex`, then connect the hub with
+`codex mcp add pitcrew -- pitcrew mcp`. Accounts of one vendor count as one
+vendor when approvals are checked, so if the lead is also an Antigravity
+account, pitcrew warns that its approval is not an independent check and those
+changes wait for you.

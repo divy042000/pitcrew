@@ -94,3 +94,39 @@ fn two_runners_with_one_profile_are_called_out() {
     let different = text.replacen("\"1\"", "\"2\"", 1);
     assert_eq!(Config::from_toml(&different).unwrap().warnings.len(), 0);
 }
+
+/// Codex as the hub, Antigravity accounts as workers, no Claude.
+fn without_claude(lead: &str) -> String {
+    format!(
+        "hub = \"codex\"\n\
+         [runners.agy-a]\nenabled = true\nvendor = \"google\"\ncommand = [\"w\"]\nenv = {{ P = \"a\" }}\n\
+         [runners.agy-b]\nenabled = true\nvendor = \"google\"\ncommand = [\"w\"]\nenv = {{ P = \"b\" }}\n\
+         [org.cto]\nkind = \"principal\"\nstaff = [\"codex:big\"]\n\
+         [org.lead]\nkind = \"lead\"\nstaff = [\"{lead}\"]\n\
+         [org.sde]\nkind = \"engineer\"\nstaff = [\"agy-a:flash\", \"agy-b:flash\"]\nreports_to = \"lead\"\n"
+    )
+}
+
+#[test]
+fn claude_is_not_needed_anywhere() {
+    let loaded = Config::from_toml(&without_claude("codex:mid")).unwrap();
+    let workers = loaded.config.workers();
+    assert!(!workers.contains(&"claude".to_string()), "{workers:?}");
+    assert!(workers.contains(&"agy-a".to_string()) && workers.contains(&"agy-b".to_string()));
+    assert_eq!(loaded.config.vendor("agy-b"), "google");
+    // A Codex lead reviewing Google engineers is an independent check.
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
+#[test]
+fn two_accounts_of_one_vendor_are_not_an_independent_check() {
+    let loaded = Config::from_toml(&without_claude("agy-a:pro")).unwrap();
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("org.lead") && w.contains("independent")),
+        "{:?}",
+        loaded.warnings
+    );
+}

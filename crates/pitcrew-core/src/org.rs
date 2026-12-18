@@ -114,16 +114,19 @@ fn chain<'a>(
 }
 
 /// Checks an organisation. `known` says whether a CLI exists and `workers`
-/// whether it may work below principal level. Returns warnings.
+/// whether it may work below principal level; `vendor` names the company behind a
+/// CLI, so two accounts of one vendor are not taken for independent checks.
+/// Returns warnings.
 pub fn check(
     roles: &BTreeMap<String, Role>,
     known: impl Fn(&str) -> bool,
     workers: impl Fn(&str) -> bool,
+    vendor: impl Fn(&str) -> String,
 ) -> Result<Vec<String>, String> {
     if roles.is_empty() {
         return Ok(Vec::new());
     }
-    let mut vendors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut vendors: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for (name, role) in roles {
         if role.staff.is_empty() {
             return Err(format!("org.{name} has no staff"));
@@ -142,7 +145,7 @@ pub fn check(
                     "org.{name} uses `{cli}` as a worker; turn it on in [runners.{cli}]"
                 ));
             }
-            vendors.entry(name).or_default().insert(cli);
+            vendors.entry(name).or_default().insert(vendor(cli));
         }
         if chain(roles, name, |r| Some(r.reports_to.as_str()))?.len() > MAX_LEVELS {
             return Err(format!(
@@ -167,12 +170,12 @@ pub fn check(
             return Err(format!("org needs at least one {kind:?} role").to_lowercase());
         }
     }
-    let engineering: BTreeSet<&str> = roles
+    let engineering: BTreeSet<String> = roles
         .iter()
         .filter(|(_, r)| r.kind == RoleKind::Engineer)
         .filter_map(|(name, _)| vendors.get(name.as_str()))
         .flatten()
-        .copied()
+        .cloned()
         .collect();
     let warnings = roles
         .iter()
@@ -228,6 +231,7 @@ mod tests {
             org,
             |c| ["claude", "codex", "agy"].contains(&c),
             |c| c != "claude",
+            ToString::to_string,
         )
     }
 
