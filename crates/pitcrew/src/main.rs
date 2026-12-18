@@ -113,6 +113,9 @@ enum Command {
         /// Create this file in the folder the request names.
         #[arg(long)]
         write: Option<String>,
+        /// Write the value of this environment variable to `who.txt`.
+        #[arg(long)]
+        who: Option<String>,
     },
     /// Print the JSON Schema of a pitcrew file format.
     Schema {
@@ -190,8 +193,13 @@ async fn main() -> anyhow::Result<()> {
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
         Command::Mcp { role } if role == "worker" => commands::mcp_worker(&dir).await?,
         Command::Mcp { .. } => commands::mcp(&dir).await?,
-        Command::FakeWorker { write } => {
-            commands::fake_worker(write.as_deref(), std::io::stdin().lock(), &mut out)?;
+        Command::FakeWorker { write, who } => {
+            commands::fake_worker(
+                write.as_deref(),
+                who.as_deref(),
+                std::io::stdin().lock(),
+                &mut out,
+            )?;
         }
         Command::Schema { what } => {
             let schema = match what {

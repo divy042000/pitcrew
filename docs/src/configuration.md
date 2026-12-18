@@ -254,3 +254,50 @@ wait_s = 50   # 1 to 300
 
 `job_wait` holds a call open at most this long, so a hub with a short tool timeout isn't cut off.
 See [Codex CLI](hub-codex.md) and [Antigravity CLI](hub-antigravity.md).
+
+## Several accounts of one CLI
+
+If you hold more than one account of the same CLI, for example two Google
+accounts for Antigravity, you can give each its own runner. Each runner is a
+separate worker with its own sign-in, its own parallel limit and its own usage
+window, so one account running out of room does not slow the other.
+
+```toml
+[runners.agy-work]
+enabled = true
+vendor = "google"
+max_parallel = 2
+command = ["my-agy-wrapper"]
+env = { AGY_PROFILE = "/home/me/.agy-work" }
+
+[runners.agy-home]
+enabled = true
+vendor = "google"
+max_parallel = 2
+command = ["my-agy-wrapper"]
+env = { AGY_PROFILE = "/home/me/.agy-home" }
+
+[org.sde]
+kind = "engineer"
+staff = ["agy-work:flash", "agy-home:flash"]
+reports_to = "lead"
+```
+
+- `env` holds plain settings, such as the folder where one account's sign-in
+  lives. Names that look like secrets (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`,
+  `AUTH`) and `PATH` are refused. pitcrew never reads or copies a login; you sign
+  in to each account with the CLI itself, in its own profile folder.
+- The variable that picks a profile depends on the CLI. Check its documentation;
+  pitcrew does not guess it.
+- A card goes to the first account in the staff list that has room in its window.
+  Accounts are chosen **when a job starts**. A job that hits a limit pauses and
+  resumes on **the same account**; it is never moved to another one.
+- Two runners with the same command and the same `env` are one account.
+  `pitcrew doctor` warns about this.
+- Built-in CLI names (`claude`, `codex`, `agy`) can't carry `env`. Until pitcrew
+  has a built-in Antigravity runner, each account is a custom runner whose
+  `command` speaks the [line protocol](adding-a-cli.md).
+
+Check the provider's terms before you spread work across accounts. Using
+accounts you own, each for its own work, is yours to decide. Using several to get
+around a usage limit may break the terms and could get the accounts suspended.

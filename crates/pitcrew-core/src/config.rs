@@ -49,6 +49,28 @@ pub struct RunnerConfig {
     /// keep approvals independent.
     #[serde(default)]
     pub vendor: Option<String>,
+    /// Plain settings given to this runner's process, such as the folder that
+    /// holds one account's sign-in. Two runners with different values here are
+    /// two accounts of the same CLI. Names that hold secrets are refused.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Why an environment variable can't be set from the configuration, if so.
+#[must_use]
+pub fn env_refusal(name: &str) -> Option<&'static str> {
+    let upper = name.to_ascii_uppercase();
+    let secret = ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "AUTH"];
+    if secret.iter().any(|word| upper.contains(word)) {
+        return Some("it looks like it holds a secret; sign in with the CLI itself instead");
+    }
+    if upper == "PATH" || upper.starts_with("LD_") || upper.starts_with("DYLD_") {
+        return Some("it would change which programs are run");
+    }
+    if name.is_empty() || name.contains('=') || name.contains('\0') {
+        return Some("it isn't a valid variable name");
+    }
+    None
 }
 
 fn default_parallel() -> u32 {
@@ -63,6 +85,7 @@ impl Default for RunnerConfig {
             max_parallel: default_parallel(),
             command: None,
             vendor: None,
+            env: BTreeMap::new(),
         }
     }
 }
@@ -489,7 +512,29 @@ impl Config {
         })?;
         config.validate()?;
         warnings.extend(config.check_org()?);
+        warnings.extend(config.check_accounts());
         Ok(LoadedConfig { config, warnings })
+    }
+
+    /// Runners that would share one sign-in. They count against one limit, so
+    /// a second one adds nothing and its usage window would be wrong.
+    #[must_use]
+    pub fn check_accounts(&self) -> Vec<String> {
+        type Same<'a> = (&'a BTreeMap<String, String>, &'a Option<Vec<String>>);
+        let mut seen: BTreeMap<Same<'_>, &str> = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for (name, runner) in &self.runners {
+            if runner.enabled != Some(true) {
+                continue;
+            }
+            if let Some(first) = seen.insert((&runner.env, &runner.command), name) {
+                warnings.push(format!(
+                    "runners.{first} and runners.{name} run the same command with the same env, \
+                     so they are one account; give each its own sign-in folder in `env`"
+                ));
+            }
+        }
+        warnings
     }
 
     /// The vendor of a runner: the built-in one, else `runners.<name>.vendor`,
@@ -584,6 +629,13 @@ impl Config {
                 return invalid(format!(
                     "runners.{name}.vendor can't be changed for a built-in CLI"
                 ));
+            }
+            if let Some((var, why)) = runner
+                .env
+                .keys()
+                .find_map(|var| env_refusal(var).map(|why| (var, why)))
+            {
+                return invalid(format!("runners.{name}.env.{var} is refused: {why}"));
             }
             if !BUILT_IN_CLIS.contains(&name.as_str())
                 && runner.command.as_ref().is_none_or(Vec::is_empty)

@@ -41,6 +41,7 @@ async fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
         stdin: None,
         timeout: LIMIT,
         keep_env: Vec::new(),
+        env: Vec::new(),
     };
     let (_keep, never) = watch::channel(false);
     let mut text = String::new();

@@ -197,7 +197,8 @@ pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
         })
         .filter_map(|(name, settings)| {
             let argv = settings.command.clone().filter(|argv| !argv.is_empty())?;
-            Some(Arc::new(ExternalRunner::new(name.clone(), argv)) as Arc<dyn Runner>)
+            let runner = ExternalRunner::new(name.clone(), argv).with_env(settings.env.clone());
+            Some(Arc::new(runner) as Arc<dyn Runner>)
         })
         .collect()
 }
@@ -206,6 +207,7 @@ pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
 /// creates that one file in the folder it is given.
 pub fn fake_worker(
     write: Option<&str>,
+    who: Option<&str>,
     mut input: impl std::io::BufRead,
     out: &mut impl Write,
 ) -> Result<()> {
@@ -220,6 +222,11 @@ pub fn fake_worker(
         }
         let cwd = request["cwd"].as_str().context("the request has no cwd")?;
         fs::write(Path::new(cwd).join(path), "hello\n")?;
+    }
+    if let Some(var) = who {
+        let cwd = request["cwd"].as_str().context("the request has no cwd")?;
+        let value = std::env::var(var).unwrap_or_default();
+        fs::write(Path::new(cwd).join("who.txt"), format!("{value}\n"))?;
     }
     for event in [
         r#"{"type":"started","data":{"session_id":"ext-1","model":null}}"#,
@@ -307,7 +314,7 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
             writeln!(out, "off   {name}: external runner, turned off")?;
             continue;
         }
-        let runner = ExternalRunner::new(name.clone(), argv.clone());
+        let runner = ExternalRunner::new(name.clone(), argv.clone()).with_env(settings.env.clone());
         if runner.probe().await.installed {
             writeln!(out, "ok    {name}: external runner, found")?;
         } else {

@@ -32,6 +32,8 @@ pub struct Spec {
     pub timeout: Duration,
     /// Secret-looking environment variables that may still be passed on.
     pub keep_env: Vec<String>,
+    /// Variables to set for the program, after secret-looking ones are removed.
+    pub env: Vec<(String, String)>,
 }
 
 /// Why the program stopped.
@@ -98,6 +100,8 @@ pub async fn run(
             command.env_remove(&name);
         }
     }
+
+    command.envs(spec.env.iter().map(|(k, v)| (k, v)));
 
     let mut command = CommandWrap::from(command);
     command.wrap(KillOnDrop);
@@ -223,6 +227,7 @@ mod tests {
             stdin: None,
             timeout: limit,
             keep_env: vec![],
+            env: vec![],
         }
     }
 

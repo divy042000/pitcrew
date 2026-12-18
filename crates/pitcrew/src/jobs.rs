@@ -135,6 +135,7 @@ async fn run_command(
         stdin: None,
         timeout: COMMAND_TIMEOUT,
         keep_env: Vec::new(),
+        env: Vec::new(),
     };
     let mut lines: Vec<String> = Vec::new();
     let done = process::run(spec, cancelled, |line| {

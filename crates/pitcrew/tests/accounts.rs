@@ -1,0 +1,96 @@
+//! Several accounts of one CLI work side by side, each with its own sign-in.
+
+// Test helpers: a failure here should stop the test at once.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use common::{card, project_with};
+use pitcrew::commands;
+use pitcrew_core::quota::Window;
+use pitcrew_core::{Config, JobStatus};
+use pitcrew_store::Store;
+
+const WAIT: Duration = Duration::from_secs(60);
+/// Succeeds only if the worker's file is there.
+const CHECK: &str = "git cat-file -e HEAD:who.txt";
+
+/// Two accounts, each a runner with its own profile folder.
+fn config() -> String {
+    let worker = env!("CARGO_BIN_EXE_pitcrew");
+    let mut text = String::new();
+    for (name, profile) in [("agy-a", "profile-a"), ("agy-b", "profile-b")] {
+        write!(
+            text,
+            "[runners.{name}]\nenabled = true\nvendor = \"google\"\n\
+             command = [{worker:?}, \"fake-worker\", \"--who\", \"AGY_PROFILE\"]\n\
+             env = {{ AGY_PROFILE = \"{profile}\" }}\n"
+        )
+        .unwrap();
+    }
+    text + "[org.lead]\nkind = \"lead\"\nstaff = [\"agy-a:m\", \"agy-b:m\"]\n\
+            [org.sde]\nkind = \"engineer\"\nstaff = [\"agy-a:m\", \"agy-b:m\"]\nreports_to = \"lead\"\n\
+            [org.svp]\nkind = \"principal\"\nstaff = [\"claude:opus\"]\n"
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_account_runs_with_its_own_profile_at_the_same_time() {
+    let (_dir, jobs) = project_with(&config(), commands::runners);
+    jobs.create_card(&card("A-1", CHECK)).unwrap();
+    jobs.create_card(&card("A-2", CHECK)).unwrap();
+    let a = jobs.delegate("A-1", "agy-a", None).unwrap().id;
+    let b = jobs.delegate("A-2", "agy-b", None).unwrap().id;
+    for (id, who) in [(a, "profile-a"), (b, "profile-b")] {
+        assert_eq!(
+            jobs.wait(id, WAIT).await.unwrap().status,
+            JobStatus::Succeeded
+        );
+        assert!(jobs.diff(id, None).unwrap().contains(&format!("+{who}")));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_goes_to_the_account_that_has_room() {
+    let (dir, jobs) = project_with(&config(), commands::runners);
+    jobs.create_card(&card("R-1", CHECK)).unwrap();
+    jobs.submit(&["R-1".to_string()], "sde").unwrap();
+
+    // The first account is used up; the second is untouched.
+    let mut window = Window::new("agy-a", 5 * 3_600_000, pitcrew_store::now_ms());
+    window.limit_samples = vec![100_000.0];
+    window.used = 99_000.0;
+    Store::open(&dir.path().join(".pitcrew/pitcrew.db"))
+        .unwrap()
+        .put_window(&window)
+        .unwrap();
+    assert_eq!(jobs.tick().unwrap(), 1);
+    let job = jobs.list(&pitcrew_store::JobFilter::default()).unwrap();
+    assert_eq!(job.len(), 1);
+    assert_eq!(job[0].cli, "agy-b");
+}
+
+#[test]
+fn a_secret_cannot_be_put_in_the_env() {
+    let text = "[runners.x]\ncommand = [\"x\"]\nenv = { MY_API_KEY = \"abc\" }\n";
+    let error = Config::from_toml(text).unwrap_err().to_string();
+    assert!(error.contains("runners.x.env.MY_API_KEY"), "{error}");
+    let text = "[runners.x]\ncommand = [\"x\"]\nenv = { PATH = \"/tmp\" }\n";
+    assert!(Config::from_toml(text).is_err());
+}
+
+#[test]
+fn two_runners_with_one_profile_are_called_out() {
+    let text = "[runners.a]\nenabled = true\ncommand = [\"x\"]\nenv = { P = \"1\" }\n\
+                [runners.b]\nenabled = true\ncommand = [\"x\"]\nenv = { P = \"1\" }\n";
+    let loaded = Config::from_toml(text).unwrap();
+    assert!(
+        loaded.warnings.iter().any(|w| w.contains("one account")),
+        "{:?}",
+        loaded.warnings
+    );
+    let different = text.replacen("\"1\"", "\"2\"", 1);
+    assert_eq!(Config::from_toml(&different).unwrap().warnings.len(), 0);
+}

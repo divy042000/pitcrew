@@ -24,6 +24,7 @@ pub const PROTOCOL: u32 = 1;
 pub struct ExternalRunner {
     name: String,
     argv: Vec<String>,
+    env: Vec<(String, String)>,
 }
 
 impl ExternalRunner {
@@ -34,7 +35,16 @@ impl ExternalRunner {
         Self {
             name: name.into(),
             argv,
+            env: Vec::new(),
         }
+    }
+
+    /// Settings given to the program, such as which account's sign-in folder it
+    /// uses. The configuration has already refused names that hold secrets.
+    #[must_use]
+    pub fn with_env(mut self, env: impl IntoIterator<Item = (String, String)>) -> Self {
+        self.env = env.into_iter().collect();
+        self
     }
 }
 
@@ -105,6 +115,7 @@ impl Runner for ExternalRunner {
             stdin: Some(format!("{}\n", request_line(&request))),
             timeout: request.timeout,
             keep_env: Vec::new(),
+            env: self.env.clone(),
         };
         let (cancel, cancelled) = watch::channel(false);
         let task = tokio::spawn(async move {
