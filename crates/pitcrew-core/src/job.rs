@@ -155,6 +155,15 @@ pub struct Job {
     /// Set by a person who found, after the merge, that the change was wrong.
     #[serde(default)]
     pub flagged: Option<String>,
+    /// The last time a running job was seen alive, in milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub heartbeat_ms: u64,
+    /// The merge commit on the user's branch, once the change is merged.
+    #[serde(default)]
+    pub merged_commit: Option<String>,
+    /// The commit that took a merged change back out, if someone did.
+    #[serde(default)]
+    pub undone: Option<String>,
 }
 
 impl Job {
@@ -188,6 +197,9 @@ impl Job {
             feedback: None,
             rejected_because: None,
             flagged: None,
+            heartbeat_ms: 0,
+            merged_commit: None,
+            undone: None,
         }
     }
 

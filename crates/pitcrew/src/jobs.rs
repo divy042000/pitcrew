@@ -54,6 +54,19 @@ const REF_CHARS: usize = 8_000;
 const DIFF_CHARS: usize = 20_000;
 /// Output lines kept from each acceptance command.
 const TAIL_LINES: usize = 20;
+/// How often a running job shows that it is alive.
+const HEARTBEAT_PERIOD: Duration = Duration::from_secs(10);
+/// A job that has shown nothing for this long belongs to a pitcrew that stopped.
+const ORPHAN_AFTER_MS: u64 = 60_000;
+/// Stops the heartbeat when the job stops, however it stops.
+struct Beat(tokio::task::JoinHandle<()>);
+
+impl Drop for Beat {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// How often the scheduler looks for cards that are ready.
 const SCHEDULER_PERIOD: Duration = Duration::from_secs(2);
 /// Tokens a card is expected to use before pitcrew has seen any like it.
@@ -1092,15 +1105,79 @@ impl JobManager {
         });
     }
 
-    /// Picks up jobs left paused by an earlier pitcrew. Call once, from a
-    /// process that stays running. Returns how many were picked up.
+    /// Shows, every few seconds, that a job is still running. A job that stops
+    /// doing so belongs to a pitcrew that was killed or crashed.
+    fn heartbeat(self: &Arc<Self>, id: Ulid) -> Beat {
+        let weak = Arc::downgrade(self);
+        Beat(tokio::spawn(async move {
+            loop {
+                let Some(manager) = weak.upgrade() else {
+                    break;
+                };
+                // A failed write is tried again at the next beat.
+                let _ = manager.store.update(id, |j| {
+                    if j.status == JobStatus::Running {
+                        j.heartbeat_ms = now_ms();
+                    }
+                });
+                drop(manager);
+                tokio::time::sleep(HEARTBEAT_PERIOD).await;
+            }
+        }))
+    }
+
+    /// Whether a job that no running worker owns has been silent long enough to
+    /// belong to a pitcrew that has stopped.
+    fn orphaned(&self, job: &Job) -> bool {
+        let seen = job.heartbeat_ms.max(job.created_ms);
+        !self.active().contains_key(&job.id) && now_ms().saturating_sub(seen) >= ORPHAN_AFTER_MS
+    }
+
+    /// Jobs that were running when pitcrew stopped become paused, with their
+    /// work so far saved on their branch, so that they continue where they were
+    /// instead of staying "running" for ever.
+    fn recover(&self) -> Result<(), JobError> {
+        let running = JobFilter {
+            card_id: None,
+            status: Some(JobStatus::Running),
+        };
+        for job in self.store.list(&running)? {
+            if !self.orphaned(&job) {
+                continue;
+            }
+            if let Some(wt) = self.worktree_of(&job) {
+                // Whatever the worker left is kept; there may be nothing.
+                let _ = self.repo.commit_all(
+                    &wt,
+                    &format!("pitcrew: checkpoint after a stop ({})", job.card_id),
+                );
+            }
+            let job = self.store.update(job.id, |j| {
+                j.status = JobStatus::Paused;
+                j.resume_at_ms = Some(now_ms());
+            })?;
+            self.note(&job, "recovered", json!({"was": "running"}))?;
+        }
+        Ok(())
+    }
+
+    /// Picks up jobs an earlier pitcrew left paused, or left running or queued
+    /// when it stopped. Each continues on the CLI it began on, in its own
+    /// session when the CLI gave one. Call once, from a process that stays
+    /// running. Returns how many were picked up.
     pub fn resume_paused(self: &Arc<Self>) -> Result<usize, JobError> {
-        let filter = JobFilter {
+        self.recover()?;
+        let mut jobs = self.store.list(&JobFilter {
             card_id: None,
             status: Some(JobStatus::Paused),
-        };
+        })?;
+        let queued = self.store.list(&JobFilter {
+            card_id: None,
+            status: Some(JobStatus::Queued),
+        })?;
+        jobs.extend(queued.into_iter().filter(|j| self.orphaned(j)));
         let mut count = 0;
-        for job in self.store.list(&filter)? {
+        for job in jobs {
             if self.active().contains_key(&job.id) {
                 continue;
             }
@@ -1310,6 +1387,7 @@ impl JobManager {
                 return Ok(());
             }
 
+            let _beat = self.heartbeat(job.id);
             let started = Instant::now();
             let mut outcome = self
                 .work(&job, &card, &worktree, runner.clone(), &mut cancelled)
