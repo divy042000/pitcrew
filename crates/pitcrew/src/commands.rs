@@ -769,3 +769,12 @@ pub async fn mcp(dir: &Path) -> Result<()> {
     service.waiting().await?;
     Ok(())
 }
+
+/// Takes a merged change back out of your branch with a new commit.
+pub fn undo(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
+    let id = Ulid::from_string(job).with_context(|| format!("`{job}` is not a job id"))?;
+    let (repo, loaded) = open(dir)?;
+    let commit = JobManager::open(repo, loaded.config, Vec::new())?.undo(id)?;
+    writeln!(out, "undone in commit {commit}")?;
+    Ok(())
+}

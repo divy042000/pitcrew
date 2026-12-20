@@ -136,6 +136,10 @@ many of them nobody found fault with. A kind is suggested for L2 after at least 
 them clean, and none of the latest 20 flagged. pitcrew only suggests; changing the level is your
 edit to `pitcrew.toml`, followed by `pitcrew charter approve`.
 
+If you want a merged change gone, `pitcrew undo <job>` (or the Undo button on the dashboard) adds a new commit
+that takes it out. History is kept, the card is open again, and the change counts as flagged. It refuses
+if you have uncommitted changes or if the revert would conflict, and then changes nothing.
+
 If a merged change turns out to be wrong, `pitcrew flag <job> "what was wrong"` counts it against
 its kind. If that kind is at L2, the command prints the line that lowers it to L1. pitcrew never
 edits `pitcrew.toml` itself, because that would cancel your approval of the charter.

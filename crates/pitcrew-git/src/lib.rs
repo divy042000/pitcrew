@@ -295,6 +295,57 @@ impl Repo {
         }
     }
 
+    /// The commit the user's branch is on.
+    pub fn head(&self) -> Result<String, GitError> {
+        Ok(git!(&self.root, "rev-parse", "HEAD")?.trim().to_string())
+    }
+
+    /// Whether `commit` is a merge commit that the user's current branch contains.
+    #[must_use]
+    pub fn is_merge_on_branch(&self, commit: &str) -> bool {
+        git!(
+            &self.root,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            format!("{commit}^2")
+        )
+        .is_ok()
+            && git!(&self.root, "merge-base", "--is-ancestor", commit, "HEAD").is_ok()
+    }
+
+    /// What a merge commit brought in, as a unified diff against its first parent.
+    pub fn merge_diff(&self, commit: &str) -> Result<String, GitError> {
+        git!(&self.root, "diff", format!("{commit}^1"), commit)
+    }
+
+    /// Takes a merge back out with a new commit that undoes it. History is kept;
+    /// nothing is rewritten. If it doesn't revert cleanly, nothing changes.
+    pub fn revert_merge(&self, commit: &str, message: &str) -> Result<String, GitError> {
+        if !git!(&self.root, "status", "--porcelain", "--untracked-files=no")?
+            .trim()
+            .is_empty()
+        {
+            return Err(GitError::DirtyTree);
+        }
+        let Err(error) = git!(&self.root, "revert", "-m", "1", "--no-edit", commit) else {
+            // The message git writes names the commit; ours says why.
+            git!(&self.root, "commit", "--amend", "-q", "-m", message)?;
+            return self.head();
+        };
+        let conflicts: Vec<String> = git!(&self.root, "diff", "--name-only", "--diff-filter=U")?
+            .lines()
+            .map(ToString::to_string)
+            .collect();
+        // Fails harmlessly when the revert never started.
+        let _ = git!(&self.root, "revert", "--abort");
+        if conflicts.is_empty() {
+            Err(error)
+        } else {
+            Err(GitError::Conflict(conflicts))
+        }
+    }
+
     /// Merges the job's branch into the user's current branch. On conflict the
     /// merge is undone and nothing changes.
     pub fn apply(&self, wt: &Worktree, message: &str) -> Result<(), GitError> {

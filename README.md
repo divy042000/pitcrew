@@ -206,6 +206,7 @@ These commands exist in the code today. None can be installed until there is a r
 | `pitcrew stats` | Shows how each worker has done: pass rate and tokens per accepted task. |
 | `pitcrew inbox` | Lists changes waiting for your approval. |
 | `pitcrew apply <job>` | Merges one job's change into your branch. High-risk changes can only be merged this way. |
+| `pitcrew undo <job>` | Takes a merged change back out of your branch with a new commit. Only you can run it. |
 | `pitcrew digest` | Shows what needs you and what happened lately. |
 | `pitcrew pause` and `pitcrew resume` | Stop new jobs from starting, and let them start again. |
 | `pitcrew dashboard` | Opens a page on your own computer with jobs, results and the org chart, where you can merge, reject and pause. |

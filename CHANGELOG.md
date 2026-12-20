@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `pitcrew undo <job>` and an Undo button: take a merged change out with a revert commit, keep history and flag the change.
 - A job left running or queued by a stopped pitcrew continues on the same CLI the next time `pitcrew mcp` starts.
 - Org checks treat accounts of one vendor as one vendor, and the docs show a setup with no Claude.
 - Several accounts of one CLI: `runners.<name>.env`, per-account usage windows and a warning when two runners share one sign-in.

@@ -774,7 +774,7 @@ impl JobManager {
                 card_id: Some(dependency.clone()),
                 status: Some(JobStatus::Merged),
             };
-            if self.store.list(&filter)?.is_empty() {
+            if self.store.list(&filter)?.iter().all(|j| j.undone.is_some()) {
                 return Err(JobError::State(format!(
                     "card `{dependency}` must be merged first"
                 )));
@@ -1072,7 +1072,7 @@ impl JobManager {
                     status: Some(JobStatus::Merged),
                 })?
                 .iter()
-                .any(|j| j.purpose == Purpose::Build);
+                .any(|j| j.purpose == Purpose::Build && j.undone.is_none());
             if !merged {
                 return Ok(false);
             }
@@ -2099,10 +2099,51 @@ impl JobManager {
     /// The job's change as a unified diff.
     pub fn diff(&self, id: Ulid, path: Option<&str>) -> Result<String, JobError> {
         let job = self.store.get(id)?;
-        let wt = self
-            .worktree_of(&job)
-            .ok_or_else(|| JobError::State("this job has no worktree to compare".into()))?;
-        Ok(self.repo.diff(&wt, path)?)
+        if let Some(wt) = self.worktree_of(&job) {
+            return Ok(self.repo.diff(&wt, path)?);
+        }
+        // A merged job's worktree is gone; what it brought in is on the branch.
+        match job.merged_commit {
+            Some(commit) => Ok(self.repo.merge_diff(&commit)?),
+            None => Err(JobError::State(
+                "this job has no worktree to compare".into(),
+            )),
+        }
+    }
+
+    /// The founder takes a merged change back out of their branch with a new
+    /// commit that undoes it. History is kept. The change is flagged, so it
+    /// counts against the CLI that wrote it when autonomy is earned. Returns the
+    /// new commit.
+    pub fn undo(&self, id: Ulid) -> Result<String, JobError> {
+        let job = self.store.get(id)?;
+        if job.status != JobStatus::Merged || job.purpose == Purpose::Review {
+            return Err(JobError::State(format!(
+                "job {id} is {}; only a merged change can be undone",
+                job.status.as_str()
+            )));
+        }
+        if job.undone.is_some() {
+            return Err(JobError::State("this change was already undone".into()));
+        }
+        let Some(commit) = job.merged_commit.clone() else {
+            return Err(JobError::State(
+                "pitcrew didn't record where this change was merged; revert it with git".into(),
+            ));
+        };
+        if !self.repo.is_merge_on_branch(&commit) {
+            return Err(JobError::State(
+                "that merge isn't on your current branch; switch to the branch it went to".into(),
+            ));
+        }
+        let message = format!("pitcrew: undo {} by {}", job.card_id, job.cli);
+        let reverted = self.repo.revert_merge(&commit, &message)?;
+        let job = self.store.update(id, |j| {
+            j.undone = Some(reverted.clone());
+            j.flagged = Some("undone by the founder".into());
+        })?;
+        self.note(&job, "undone", json!({"merge": commit, "revert": reverted}))?;
+        Ok(reverted)
     }
 
     /// Stops a queued or running job.
@@ -2287,6 +2328,15 @@ impl JobManager {
             self.repo.apply(&wt, &message)?;
         }
         self.finish(id, |j| j.status = JobStatus::Merged)?;
+        // Kept so that the merge can be taken back out later.
+        let merged = self
+            .repo
+            .head()
+            .ok()
+            .filter(|c| self.repo.is_merge_on_branch(c));
+        if let Some(commit) = merged {
+            self.store.update(id, |j| j.merged_commit = Some(commit))?;
+        }
         self.summarise(&job, &files);
         self.remember(&job);
         self.repo.remove(&wt)?;

@@ -194,7 +194,10 @@ async fn decide(State(project): State<Arc<Project>>, headers: HeaderMap, body: B
         match decision.action.as_str() {
             "apply" => jobs.apply(id, Approver::Founder).await?,
             "reject" => jobs.reject(id, decision.reason.as_deref().unwrap_or_default())?,
-            other => anyhow::bail!("action must be apply or reject, not `{other}`"),
+            "undo" => {
+                jobs.undo(id)?;
+            }
+            other => anyhow::bail!("action must be apply, reject or undo, not `{other}`"),
         }
         anyhow::Ok(decision.action.clone())
     }
@@ -294,7 +297,13 @@ fn cards(
                         "new"
                     }
                 },
-                |j| JobStatus::as_str(j.status),
+                |j| {
+                    if j.undone.is_some() {
+                        "undone"
+                    } else {
+                        JobStatus::as_str(j.status)
+                    }
+                },
             );
             json!({
                 "id": c.id, "title": c.title, "epic": c.epic,
