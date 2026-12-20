@@ -11,7 +11,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Request, State};
+use axum::extract::{RawQuery, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse as _, Response};
@@ -82,6 +82,7 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/state", get(state))
+        .route("/api/diff", get(diff))
         .route("/api/decide", post(decide))
         .route("/api/pause", post(pause))
         .route("/api/org", post(org))
@@ -258,6 +259,68 @@ async fn pause(State(project): State<Arc<Project>>, headers: HeaderMap, body: By
     }
 }
 
+/// The most of a diff the page is sent; a bigger one is cut and says so.
+const DIFF_LIMIT: usize = 200_000;
+
+/// One job's change as a unified diff, for the founder to read before deciding.
+/// It is read from git only; nothing in it is run.
+async fn diff(State(project): State<Arc<Project>>, RawQuery(query): RawQuery) -> Response {
+    let query = query.unwrap_or_default();
+    let job = query.split('&').find_map(|pair| pair.strip_prefix("job="));
+    let Some(id) = job.and_then(|j| Ulid::from_string(j).ok()) else {
+        return (StatusCode::BAD_REQUEST, "expected ?job=<job id>").into_response();
+    };
+    let text = crate::commands::open(project.repo.root())
+        .map_err(|e| e.to_string())
+        .and_then(|(repo, loaded)| {
+            JobManager::open(repo, loaded.config, Vec::new()).map_err(|e| e.to_string())
+        })
+        .and_then(|jobs| jobs.diff(id, None).map_err(|e| e.to_string()));
+    match text {
+        Ok(text) => {
+            let truncated = text.len() > DIFF_LIMIT;
+            let shown: String = text.chars().take(DIFF_LIMIT).collect();
+            Json(json!({"diff": shown, "truncated": truncated})).into_response()
+        }
+        Err(why) => (StatusCode::CONFLICT, why).into_response(),
+    }
+}
+
+/// Tokens each worker used, and where each usage window stands.
+fn usage(
+    windows: &[pitcrew_core::quota::Window],
+    ledger: &[pitcrew_core::LedgerEntry],
+    now: u64,
+) -> Value {
+    let day_ago = now.saturating_sub(24 * 3_600_000);
+    let mut recent: std::collections::BTreeMap<&str, (u64, u64)> =
+        std::collections::BTreeMap::new();
+    for entry in ledger.iter().filter(|e| e.ended_ms >= day_ago) {
+        let slot = recent.entry(entry.cli.as_str()).or_default();
+        slot.0 += 1;
+        slot.1 += entry.usage.input_tokens.unwrap_or(0) + entry.usage.output_tokens.unwrap_or(0);
+    }
+    let windows: Vec<Value> = windows
+        .iter()
+        .map(|w| {
+            let ended = now >= w.ends_ms();
+            json!({
+                "cli": w.cli,
+                "used": if ended { 0.0 } else { w.used },
+                "allowance": w.allowance(),
+                "resets_in_min": if ended { 0 } else { w.ends_ms().saturating_sub(now) / 60_000 },
+            })
+        })
+        .collect();
+    let day: Vec<Value> = recent
+        .into_iter()
+        .map(
+            |(cli, (attempts, tokens))| json!({"cli": cli, "attempts": attempts, "tokens": tokens}),
+        )
+        .collect();
+    json!({"windows": windows, "last_24h": day})
+}
+
 async fn state(State(project): State<Arc<Project>>) -> Response {
     match read(&project.repo) {
         Ok(value) => Json(value).into_response(),
@@ -317,15 +380,16 @@ fn cards(
 fn read(repo: &Repo) -> anyhow::Result<Value> {
     let home = repo.root().join(".pitcrew");
     let db = home.join("pitcrew.db");
-    let (jobs, ledger, queued) = if db.exists() {
+    let (jobs, ledger, queued, windows) = if db.exists() {
         let store = Store::open(&db)?;
         (
             store.list(&JobFilter::default())?,
             store.ledger()?,
             store.queued()?,
+            store.windows()?,
         )
     } else {
-        (Vec::new(), Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
     let cards = cards(&home.join("brain/cards"), &jobs, &queued);
     let waiting: Vec<Ulid> = inbox::waiting(&jobs).iter().map(|j| j.id).collect();
@@ -338,6 +402,11 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
                 "status": JobStatus::as_str(j.status), "risk": j.risk,
                 "risk_reasons": j.risk_reasons, "note": note,
                 "waiting": waiting.contains(&j.id),
+                "can_undo": j.status == JobStatus::Merged
+                    && j.merged_commit.is_some()
+                    && j.undone.is_none(),
+                "undone": j.undone.is_some(),
+                "has_diff": j.worktree.is_some() || j.merged_commit.is_some(),
             })
         })
         .collect();
@@ -350,6 +419,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         "jobs": jobs,
         "cards": cards,
         "stats": summarize(&ledger),
+        "usage": usage(&windows, &ledger, pitcrew_store::now_ms()),
         "org": config.org,
     }))
 }

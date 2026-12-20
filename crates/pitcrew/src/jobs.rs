@@ -1216,8 +1216,89 @@ impl JobManager {
             .append(&Record::new(kind, data).for_job(job.id, job.card_id.clone()))?;
         if kind == "status" {
             self.refresh_board();
+            let event = match job.status {
+                JobStatus::Succeeded if job.purpose == Purpose::Build => {
+                    Some(if job.risk == Some(Risk::High) {
+                        "review"
+                    } else {
+                        "done"
+                    })
+                }
+                JobStatus::Failed => Some("failed"),
+                JobStatus::Paused => Some("paused"),
+                JobStatus::Merged => Some("merged"),
+                _ => None,
+            };
+            if let Some(event) = event {
+                self.notify(event, job);
+            }
+        } else if kind == "recovered" {
+            self.notify("recovered", job);
         }
         Ok(())
+    }
+
+    /// Runs the user's notification program, if one is set for this event. It
+    /// runs without a shell, in the background, and is stopped after ten
+    /// seconds. A failure to notify never changes what happens to the job.
+    fn notify(&self, event: &str, job: &Job) {
+        let Some(argv) = self
+            .config
+            .notify
+            .command
+            .as_ref()
+            .filter(|a| !a.is_empty())
+        else {
+            return;
+        };
+        if !self.config.notify.on.iter().any(|e| e == event) {
+            return;
+        }
+        let Some(program) = find_program(&argv[0], self.repo.root()) else {
+            return;
+        };
+        let message = match event {
+            "review" => format!(
+                "{} by {} is waiting for you (high risk)",
+                job.card_id, job.cli
+            ),
+            "done" => format!("{} by {} finished", job.card_id, job.cli),
+            "failed" => format!("{} by {} failed", job.card_id, job.cli),
+            "paused" => format!("{} by {} paused at a usage limit", job.card_id, job.cli),
+            "recovered" => format!("{} by {} continues after a stop", job.card_id, job.cli),
+            _ => format!("{} by {} was merged", job.card_id, job.cli),
+        };
+        let mut command = std::process::Command::new(program);
+        command
+            .args(argv.iter().skip(1))
+            .current_dir(self.repo.root())
+            .env("PITCREW_EVENT", event)
+            .env("PITCREW_MESSAGE", format!("pitcrew: {message}"))
+            .env("PITCREW_JOB", job.id.to_string())
+            .env("PITCREW_CARD", &job.card_id)
+            .env("PITCREW_CLI", &job.cli)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for (name, _) in std::env::vars_os() {
+            if pitcrew_runners::process::looks_secret(&name.to_string_lossy()) {
+                command.env_remove(name);
+            }
+        }
+        let Ok(mut child) = command.spawn() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        });
     }
 
     /// Rewrites the work board from the jobs as they stand: the latest job on each

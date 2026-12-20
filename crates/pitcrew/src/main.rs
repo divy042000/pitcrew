@@ -1,6 +1,7 @@
 //! The `pitcrew` command-line program.
 
 use std::io::Write as _;
+use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
@@ -112,6 +113,12 @@ enum Command {
         #[arg(long, value_parser = ["hub", "worker"], default_value = "hub")]
         role: String,
     },
+    /// A stand-in notifier used by tests: appends the event it was sent to a file.
+    #[command(hide = true)]
+    FakeNotify {
+        /// The file to append to.
+        file: PathBuf,
+    },
     /// A stand-in worker used by tests.
     #[command(hide = true)]
     FakeWorker {
@@ -181,6 +188,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
+        Command::FakeNotify { file } => commands::fake_notify(&file)?,
         Command::Undo { job } => commands::undo(&dir, &job, &mut out)?,
         Command::Digest { hours } => commands::digest(&dir, hours, &mut out)?,
         Command::Logs { card, job } => commands::logs(&dir, card, job.as_deref(), &mut out)?,

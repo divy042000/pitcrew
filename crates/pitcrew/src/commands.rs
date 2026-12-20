@@ -778,3 +778,18 @@ pub fn undo(dir: &Path, job: &str, out: &mut impl Write) -> Result<()> {
     writeln!(out, "undone in commit {commit}")?;
     Ok(())
 }
+
+/// A stand-in notifier for tests: appends what pitcrew sent it to a file.
+pub fn fake_notify(file: &Path) -> Result<()> {
+    let get = |name: &str| std::env::var(name).unwrap_or_default();
+    let mut text = fs::read_to_string(file).unwrap_or_default();
+    let _ = writeln!(
+        text,
+        "{} | {} | {}",
+        get("PITCREW_EVENT"),
+        get("PITCREW_CARD"),
+        get("PITCREW_MESSAGE")
+    );
+    fs::write(file, text)?;
+    Ok(())
+}

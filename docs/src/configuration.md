@@ -346,3 +346,39 @@ Run `pitcrew init --hub codex`, then connect the hub with
 vendor when approvals are checked, so if the lead is also an Antigravity
 account, pitcrew warns that its approval is not an independent check and those
 changes wait for you.
+
+## Notifications (off by default)
+
+pitcrew can run a program of your choice when something needs you. It runs the
+program itself, without a shell, and sends nothing over the network.
+
+```toml
+[notify]
+command = ["notify-send", "pitcrew"]      # Linux; see below for others
+on = ["review", "failed", "paused", "recovered"]   # the default
+```
+
+The message reaches the program in an environment variable, not as a
+command-line argument: `PITCREW_MESSAGE` (also `PITCREW_EVENT`, `PITCREW_JOB`,
+`PITCREW_CARD` and `PITCREW_CLI`). Most notifiers want it as an argument, so use a
+small wrapper, for example:
+
+- **Windows:** `command = ["powershell", "-NoProfile", "-Command", "msg * $env:PITCREW_MESSAGE"]`
+- **macOS:** `command = ["osascript", "-e", "display notification (system attribute \"PITCREW_MESSAGE\") with title \"pitcrew\""]`
+- **Linux:** `command = ["sh", "-c", "notify-send pitcrew \"$PITCREW_MESSAGE\""]`
+
+Events: `review` (a high-risk change waits for you), `done` (any other finished
+build), `failed`, `paused` (a usage limit), `recovered` (a job continues after a
+stop) and `merged`. The program is stopped after ten seconds. If it can't be
+found or fails, nothing else changes. The dashboard also puts a count in the tab
+title and, if you press "Notify me" there and allow it, shows a desktop notice
+when a change starts waiting.
+
+## The dashboard: review, usage and undo
+
+- **Review:** each waiting change has a **Diff** button that shows what git sees,
+  as plain text, before you press Merge. A merged change keeps its diff too.
+- **Usage:** the page shows each CLI's usage window (used, estimated allowance,
+  time to reset) and the attempts and tokens of the last 24 hours. Amounts are
+  tokens, not money.
+- **Undo:** a merged change has an **Undo** button, the same as `pitcrew undo`.

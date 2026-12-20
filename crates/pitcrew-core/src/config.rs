@@ -257,6 +257,38 @@ impl Default for McpSettings {
     }
 }
 
+/// The events a notification can be sent for.
+pub const NOTIFY_EVENTS: [&str; 6] = ["review", "done", "failed", "paused", "recovered", "merged"];
+
+/// A program that tells you when something needs you. pitcrew runs it without
+/// a shell and sends nothing over the network itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Notify {
+    /// The program and its arguments. It gets `PITCREW_EVENT`, `PITCREW_MESSAGE`,
+    /// `PITCREW_JOB`, `PITCREW_CARD` and `PITCREW_CLI` in its environment.
+    #[serde(default)]
+    pub command: Option<Vec<String>>,
+    /// Which events to run it for: review (a high-risk change waits for you),
+    /// done, failed, paused, recovered and merged.
+    #[serde(default = "default_notify_on")]
+    pub on: Vec<String>,
+}
+
+fn default_notify_on() -> Vec<String> {
+    ["review", "failed", "paused", "recovered"]
+        .map(String::from)
+        .to_vec()
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Self {
+            command: None,
+            on: default_notify_on(),
+        }
+    }
+}
+
 /// How the scheduler shares workers between epics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Scheduler {
@@ -437,6 +469,9 @@ pub struct Config {
     /// How the scheduler shares workers.
     #[serde(default)]
     pub scheduler: Scheduler,
+    /// Telling you when something needs you.
+    #[serde(default)]
+    pub notify: Notify,
     /// How pitcrew answers the hub's tool calls.
     #[serde(default)]
     pub mcp: McpSettings,
@@ -473,6 +508,7 @@ impl Default for Config {
             usage: UsageSettings::default(),
             backlog: Backlog::default(),
             scheduler: Scheduler::default(),
+            notify: Notify::default(),
             mcp: McpSettings::default(),
             verify: Verify::default(),
             charter: Charter::default(),
@@ -618,6 +654,20 @@ impl Config {
                 "hub `{}` must be one of claude, codex or agy",
                 self.hub
             ));
+        }
+        if let Some(bad) = self
+            .notify
+            .on
+            .iter()
+            .find(|e| !NOTIFY_EVENTS.contains(&e.as_str()))
+        {
+            return invalid(format!(
+                "notify.on has `{bad}`; the events are {}",
+                NOTIFY_EVENTS.join(", ")
+            ));
+        }
+        if self.notify.command.as_ref().is_some_and(Vec::is_empty) {
+            return invalid("notify.command is empty; give a program or leave it out".into());
         }
         if self.permissions.default == Permission::Full {
             return invalid("permissions.default can't be \"full\"; use read_only or edit".into());

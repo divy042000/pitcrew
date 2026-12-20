@@ -14,13 +14,18 @@
   .s-new rect { fill: #8883; } .s-queued rect, .s-running rect, .s-paused rect { fill: #4a90d955; }
   .s-succeeded rect, .s-approved rect { fill: #e5a50a55; } .s-merged rect { fill: #2e9e5b66; }
   .s-failed rect, .s-rejected rect, .s-cancelled rect { fill: #d9453d55; }
+  #diff { overflow: auto; max-height: 28rem; border: 1px solid #8884; padding: .5rem; font: 12px/1.4 ui-monospace, monospace; white-space: pre; }
+  #diff .add { background: #2e9e5b33; } #diff .del { background: #d9453d33; } #diff .hunk { color: #4a90d9; } #diff .meta { opacity: .6; }
   @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } }
 </style>
 <h1>pitcrew</h1>
-<p><span id="state">loading…</span> <button id="pause" hidden></button> <span id="note"></span></p>
+<p><span id="state">loading…</span> <button id="pause" hidden></button> <button id="notify" hidden>Notify me</button> <span id="note"></span></p>
 <h2>Waiting for you</h2><table id="inbox"></table>
+<h2 id="reviewh" hidden>Review</h2>
+<div id="review" hidden><p><span id="reviewtitle"></span> <button id="reviewclose">Close</button></p><pre id="diff"></pre></div>
 <h2>Build map</h2><div id="map"></div>
 <h2>Jobs</h2><table id="jobs"></table>
+<h2>Usage</h2><table id="usage"></table><p></p><table id="usage24"></table>
 <h2>Workers</h2><table id="stats"></table>
 <h2>Organisation</h2><table id="org"></table>
 <details><summary>Edit the organisation</summary>
@@ -131,6 +136,49 @@ function drawMap(cards) {
   }
   holder.appendChild(svg);
 }
+// A change is shown as git printed it. Lines are text, never markup: a diff comes from a model.
+async function showDiff(job, title) {
+  const note = document.getElementById("note");
+  const res = await fetch("/api/diff?job=" + encodeURIComponent(job), { headers: { "x-pitcrew-token": token } });
+  if (!res.ok) { note.textContent = await res.text(); return; }
+  const body = await res.json();
+  const pre = document.getElementById("diff");
+  pre.textContent = "";
+  for (const line of body.diff.split("\n")) {
+    const span = pre.appendChild(document.createElement("div"));
+    span.textContent = line || " ";
+    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ")) span.className = "meta";
+    else if (line.startsWith("@@")) span.className = "hunk";
+    else if (line.startsWith("+")) span.className = "add";
+    else if (line.startsWith("-")) span.className = "del";
+  }
+  if (body.truncated) pre.appendChild(document.createElement("div")).textContent = "… the diff was cut here; read the rest with `pitcrew` or git.";
+  document.getElementById("reviewtitle").textContent = title;
+  for (const id of ["reviewh", "review"]) document.getElementById(id).hidden = false;
+  document.getElementById("review").scrollIntoView();
+}
+document.getElementById("reviewclose").onclick = () => {
+  for (const id of ["reviewh", "review"]) document.getElementById(id).hidden = true;
+};
+function undo(job) {
+  return () => { if (confirm("Take this merged change back out with a new commit?")) return post("/api/decide", { job_id: job, action: "undo" }); };
+}
+// A tab title and, if allowed, a desktop notice when something new waits for you.
+let seenWaiting = null;
+function announce(waiting) {
+  document.title = waiting.length ? `(${waiting.length}) pitcrew` : "pitcrew";
+  if (seenWaiting !== null && "Notification" in window && Notification.permission === "granted") {
+    for (const j of waiting.filter(j => !seenWaiting.has(j.id)))
+      new Notification("pitcrew: a change is waiting", { body: j.card_id + " by " + j.cli });
+  }
+  seenWaiting = new Set(waiting.map(j => j.id));
+}
+const notify = document.getElementById("notify");
+if ("Notification" in window && Notification.permission === "default") {
+  notify.hidden = false;
+  notify.onclick = async () => { await Notification.requestPermission(); notify.hidden = true; };
+}
+const minutes = m => Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
 let orgDirty = false;
 document.getElementById("orgjson").oninput = () => { orgDirty = true; };
 document.getElementById("orgsave").onclick = async () => {
@@ -161,9 +209,17 @@ async function refresh() {
     toggle.onclick = () => post("/api/pause", { paused: !s.paused });
     table("inbox", ["Job", "Card", "Worker", "Risk", "Check", ""],
       s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; "),
-        { buttons: [{ label: "Merge", run: decide(j.id, "apply") }, { label: "Reject", run: decide(j.id, "reject") }] }]));
-    table("jobs", ["Card", "Worker", "Try", "Status", "Note"],
-      s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.status, j.note]));
+        { buttons: [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) },
+          { label: "Merge", run: decide(j.id, "apply") }, { label: "Reject", run: decide(j.id, "reject") }] }]));
+    announce(s.jobs.filter(j => j.waiting));
+    table("jobs", ["Card", "Worker", "Try", "Status", "Note", ""],
+      s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.undone ? "merged, undone" : j.status, j.note,
+        { buttons: [...(j.has_diff ? [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) }] : []),
+          ...(j.can_undo ? [{ label: "Undo", run: undo(j.id) }] : [])] }]));
+    table("usage", ["CLI", "Used in this window", "Allowance", "Resets in"],
+      s.usage.windows.map(w => [w.cli, Math.round(w.used), w.allowance ? "about " + Math.round(w.allowance) : "still learning", minutes(w.resets_in_min)]));
+    table("usage24", ["CLI", "Attempts, last 24 hours", "Tokens"],
+      s.usage.last_24h.map(r => [r.cli, r.attempts, r.tokens]));
     table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
       s.stats.map(r => [r.cli, r.model, r.difficulty, r.attempts, r.passed, r.accepted, r.tokens_per_accepted]));
     if (!orgDirty) document.getElementById("orgjson").value = JSON.stringify(s.org, null, 2);

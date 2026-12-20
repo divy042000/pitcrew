@@ -271,3 +271,83 @@ async fn the_state_lists_cards_with_their_dependencies_and_where_they_stand() {
     assert_eq!(cards[1]["depends_on"], serde_json::json!(["M-1"]));
     assert_eq!(cards[1]["status"], "new");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_shows_a_change_as_a_diff_before_and_after_the_merge() {
+    let (dir, _jobs, id) = waiting().await;
+    let local = "127.0.0.1:4000";
+    let (status, body) = get(
+        dir.path(),
+        &format!("/api/diff?job={id}&token=secret"),
+        local,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains("+hello") && body.contains("\"truncated\":false"),
+        "{body}"
+    );
+    // The same rules as every other route: the token, and this computer.
+    let (status, _) = get(dir.path(), &format!("/api/diff?job={id}"), local).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = get(dir.path(), "/api/diff?token=secret", local).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get(dir.path(), "/api/diff?job=nope&token=secret", local).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let mut headers = GOOD.to_vec();
+    headers.push(("origin", "http://127.0.0.1:4000"));
+    let merge = format!(r#"{{"job_id":"{id}","action":"apply"}}"#);
+    assert_eq!(
+        post(dir.path(), "/api/decide", &headers, &merge).await.0,
+        StatusCode::OK
+    );
+    let (status, body) = get(
+        dir.path(),
+        &format!("/api/diff?job={id}&token=secret"),
+        local,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("+hello"), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_can_undo_a_merge_and_says_so() {
+    let (dir, _jobs, id) = waiting().await;
+    let mut headers = GOOD.to_vec();
+    headers.push(("origin", "http://127.0.0.1:4000"));
+    let merge = format!(r#"{{"job_id":"{id}","action":"apply"}}"#);
+    post(dir.path(), "/api/decide", &headers, &merge).await;
+    let (_, state) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert!(state.contains("\"can_undo\":true"), "{state}");
+
+    let undo = format!(r#"{{"job_id":"{id}","action":"undo"}}"#);
+    let (status, text) = post(dir.path(), "/api/decide", &headers, &undo).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!dir.path().join("out.txt").exists());
+    let (_, state) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert!(
+        state.contains("\"can_undo\":false") && state.contains("\"undone\":true"),
+        "{state}"
+    );
+    assert!(
+        state.contains("\"status\":\"undone\""),
+        "the card is open again: {state}"
+    );
+    // Twice is refused, and the answer says why.
+    let (status, text) = post(dir.path(), "/api/decide", &headers, &undo).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(text.contains("already undone"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_state_carries_what_each_cli_has_used() {
+    let (dir, _jobs, _id) = waiting().await;
+    let (_, state) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    let value: serde_json::Value = serde_json::from_str(&state).unwrap();
+    let day = value["usage"]["last_24h"].as_array().unwrap();
+    assert_eq!(day[0]["cli"], "codex");
+    assert_eq!(day[0]["attempts"], 1);
+    assert!(value["usage"]["windows"].is_array());
+}
