@@ -640,3 +640,95 @@ async fn state_includes_summary_counts_and_richer_job_fields() {
         assert!(f.get(key).is_none(), "failed job must omit {key}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dashboard_settings_are_served_saved_validated_and_guarded() {
+    let (dir, _jobs) = project("", vec![]);
+    let toml_path = dir.path().join("pitcrew.toml");
+    let toml_before = std::fs::read_to_string(&toml_path).unwrap();
+
+    // State carries default settings and a null warning when no file exists.
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let defaults = serde_json::json!({
+        "start_view": "now",
+        "theme": "system",
+        "density": "comfortable",
+        "refresh_seconds": 3,
+        "history_limit": 50,
+        "panels": ["needs_you", "terminals", "activity"],
+        "notify_waiting": true,
+        "notify_failed": true,
+        "notify_paused": false,
+    });
+    assert_eq!(state["settings"], defaults);
+    assert!(state["settings_warning"].is_null());
+
+    let custom = serde_json::json!({
+        "start_view": "work",
+        "theme": "dark",
+        "density": "compact",
+        "refresh_seconds": 10,
+        "history_limit": 100,
+        "panels": ["activity", "needs_you"],
+        "notify_waiting": false,
+        "notify_failed": true,
+        "notify_paused": true,
+    });
+
+    // POST without the token is refused with 403 and writes nothing.
+    let (status, _) = post(
+        dir.path(),
+        "/api/settings",
+        &[("content-type", "application/json")],
+        &custom.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!dir.path().join(".pitcrew/dashboard.json").exists());
+
+    // Valid POST is saved, replies {"saved": true}, leaves pitcrew.toml untouched,
+    // and shows up in the next state.
+    let (status, body) = post(dir.path(), "/api/settings", &GOOD, &custom.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"saved": true})
+    );
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), toml_before);
+
+    let (status, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{state_body}");
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["settings"], custom);
+    assert!(state["settings_warning"].is_null());
+
+    // Invalid POST (refresh_seconds 1) is refused with 400 and keeps previous settings.
+    let mut bad = custom.clone();
+    bad["refresh_seconds"] = serde_json::json!(1);
+    let (status, why) = post(dir.path(), "/api/settings", &GOOD, &bad.to_string()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert!(why.contains("refresh_seconds"), "{why}");
+
+    // Unparseable JSON is refused with 400 and keeps previous settings.
+    let (status, why) = post(dir.path(), "/api/settings", &GOOD, "{not json").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert_ne!(why, "");
+
+    let (status, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{state_body}");
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["settings"], custom);
+    assert!(state["settings_warning"].is_null());
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), toml_before);
+
+    // Broken .pitcrew/dashboard.json makes state show defaults and a warning.
+    std::fs::write(dir.path().join(".pitcrew/dashboard.json"), "{ broken").unwrap();
+    let (status, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{state_body}");
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["settings"], defaults);
+    let warning = state["settings_warning"].as_str().unwrap();
+    assert!(warning.contains("Ignored"), "{warning}");
+}

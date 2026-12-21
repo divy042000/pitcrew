@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use ulid::Ulid;
 
+use crate::dashboard_settings::{self, DashboardSettings};
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
 
@@ -87,6 +88,7 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
         .route("/api/pause", post(pause))
         .route("/api/org", post(org))
         .route("/api/skill", post(skill))
+        .route("/api/settings", post(settings))
         .layer(middleware::from_fn_with_state(project.clone(), guard))
         .with_state(project)
 }
@@ -285,6 +287,34 @@ async fn skill(State(project): State<Arc<Project>>, headers: HeaderMap, body: By
 #[derive(serde::Deserialize)]
 struct PauseRequest {
     paused: bool,
+}
+
+/// Validates and saves per-developer dashboard settings to `.pitcrew/dashboard.json`.
+async fn settings(
+    State(project): State<Arc<Project>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let parsed = match serde_json::from_slice::<DashboardSettings>(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("Invalid dashboard settings: {e}"),
+            )
+                .into_response();
+        }
+    };
+    if let Err(why) = parsed.validate() {
+        return (StatusCode::BAD_REQUEST, why).into_response();
+    }
+    match dashboard_settings::save(project.repo.root(), &parsed) {
+        Ok(()) => Json(json!({"saved": true})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
 }
 
 /// Stops new jobs from starting, or lets them start again.
@@ -646,6 +676,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
             })
         })
         .collect();
+    let (settings, settings_warning) = dashboard_settings::load(repo.root());
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
         "summary": summary,
@@ -657,5 +688,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         "org": config.org,
         "skills": skills,
         "skill_targets": config.skills.targets,
+        "settings": settings,
+        "settings_warning": settings_warning,
     }))
 }
