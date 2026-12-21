@@ -22,6 +22,10 @@ staff = [\"claude:opus\"]
 kind = \"lead\"
 staff = [\"codex:mid\"]
 
+[org.eng]
+kind = \"engineer\"
+staff = [\"codex:low\"]
+
 [runners.codex]
 max_parallel = 4
 path = \"/usr/local/bin/codex\"
@@ -233,6 +237,146 @@ fn invalid_name_and_missing_preset_fail_clearly() {
     );
 
     let missing = run(repo.path(), home.path(), &["preset", "show", "nope"]);
+    assert!(!missing.status.success(), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("does not exist"),
+        "{}",
+        text(&missing)
+    );
+}
+
+fn init_empty_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    dir
+}
+
+#[test]
+fn apply_preview_writes_nothing_and_lists_verify_commands() {
+    let src = setup_repo();
+    let dst = init_empty_repo();
+    let home = tempfile::tempdir().unwrap();
+
+    let saved = run(src.path(), home.path(), &["preset", "save", "rust-team"]);
+    assert!(saved.status.success(), "{}", text(&saved));
+
+    let preview = run(dst.path(), home.path(), &["preset", "apply", "rust-team"]);
+    assert!(preview.status.success(), "{}", text(&preview));
+    let out = text(&preview);
+    assert!(out.contains("Applying preset rust-team to"), "{out}");
+    assert!(out.contains("create  pitcrew.toml"), "{out}");
+    assert!(
+        out.contains("create  .pitcrew/brain/skills/rust-check"),
+        "{out}"
+    );
+    assert!(
+        out.contains("These commands would be allowed to run on your computer, without a sandbox:"),
+        "{out}"
+    );
+    assert!(out.contains("cargo test"), "{out}");
+    assert!(out.contains("cargo clippy"), "{out}");
+    assert!(
+        out.contains("Nothing was changed. Run again with --yes to apply it."),
+        "{out}"
+    );
+
+    assert!(!dst.path().join("pitcrew.toml").exists());
+    assert!(!dst.path().join(".pitcrew").exists());
+    assert!(!dst.path().join(".claude").exists());
+}
+
+#[test]
+fn apply_with_yes_creates_files_syncs_skills_and_never_approves_charter() {
+    let src = setup_repo();
+    let dst = init_empty_repo();
+    let home = tempfile::tempdir().unwrap();
+
+    let saved = run(src.path(), home.path(), &["preset", "save", "rust-team"]);
+    assert!(saved.status.success(), "{}", text(&saved));
+
+    let applied = run(
+        dst.path(),
+        home.path(),
+        &["preset", "apply", "rust-team", "--yes"],
+    );
+    assert!(applied.status.success(), "{}", text(&applied));
+    let out = text(&applied);
+    assert!(
+        out.contains("applied. Read the commands above, then run: pitcrew charter approve"),
+        "{out}"
+    );
+
+    assert!(dst.path().join("pitcrew.toml").is_file());
+    assert!(
+        dst.path()
+            .join(".pitcrew/brain/skills/rust-check/SKILL.md")
+            .is_file()
+    );
+    assert!(
+        dst.path()
+            .join(".claude/skills/rust-check/SKILL.md")
+            .is_file()
+    );
+    assert!(dst.path().join(".pitcrew/brain/cards").is_dir());
+    assert!(dst.path().join(".pitcrew/brain/decisions").is_dir());
+    assert!(dst.path().join(".pitcrew/brain/notes").is_dir());
+    assert!(dst.path().join(".gitignore").is_file());
+    assert!(!dst.path().join(".pitcrew/charter.approved").exists());
+}
+
+#[test]
+fn apply_onto_existing_config_requires_replace_and_keeps_backup() {
+    let src = setup_repo();
+    let dst = init_empty_repo();
+    let home = tempfile::tempdir().unwrap();
+    let old_toml = "config_version = 1\nhub = \"codex\"\n";
+    write_file(&dst.path().join("pitcrew.toml"), old_toml);
+
+    let saved = run(src.path(), home.path(), &["preset", "save", "rust-team"]);
+    assert!(saved.status.success(), "{}", text(&saved));
+
+    let refused = run(
+        dst.path(),
+        home.path(),
+        &["preset", "apply", "rust-team", "--yes"],
+    );
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(text(&refused).contains("--replace"), "{}", text(&refused));
+    assert_eq!(
+        fs::read_to_string(dst.path().join("pitcrew.toml")).unwrap(),
+        old_toml
+    );
+    assert!(!dst.path().join("pitcrew.toml.bak").exists());
+
+    let replaced = run(
+        dst.path(),
+        home.path(),
+        &["preset", "apply", "rust-team", "--replace", "--yes"],
+    );
+    assert!(replaced.status.success(), "{}", text(&replaced));
+    assert_eq!(
+        fs::read_to_string(dst.path().join("pitcrew.toml.bak")).unwrap(),
+        old_toml
+    );
+    let new_toml = fs::read_to_string(dst.path().join("pitcrew.toml")).unwrap();
+    assert!(new_toml.contains("hub = \"claude\""), "{new_toml}");
+    assert!(!dst.path().join(".pitcrew/charter.approved").exists());
+}
+
+#[test]
+fn apply_missing_preset_fails_clearly() {
+    let dst = init_empty_repo();
+    let home = tempfile::tempdir().unwrap();
+
+    let missing = run(dst.path(), home.path(), &["preset", "apply", "nope"]);
     assert!(!missing.status.success(), "{}", text(&missing));
     assert!(
         text(&missing).contains("does not exist"),

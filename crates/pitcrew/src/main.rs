@@ -201,6 +201,17 @@ enum PresetAction {
         /// Preset name.
         name: String,
     },
+    /// Apply a preset to this project.
+    Apply {
+        /// Preset name.
+        name: String,
+        /// Overwrite an existing `pitcrew.toml` (kept as `pitcrew.toml.bak`) and existing files.
+        #[arg(long)]
+        replace: bool,
+        /// Actually write changes; otherwise only preview what would happen.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Delete a saved preset.
     Delete {
         /// Preset name.
@@ -306,6 +317,9 @@ async fn main() -> anyhow::Result<()> {
             } => preset_cmd::preset_save(&dir, &name, &description, force, &mut out)?,
             PresetAction::List => preset_cmd::preset_list(&mut out)?,
             PresetAction::Show { name } => preset_cmd::preset_show(&name, &mut out)?,
+            PresetAction::Apply { name, replace, yes } => {
+                preset_cmd::preset_apply(&dir, &name, replace, yes, &mut out)?;
+            }
             PresetAction::Delete { name } => preset_cmd::preset_delete(&name, &mut out)?,
         },
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
