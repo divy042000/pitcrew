@@ -218,3 +218,54 @@ async fn principals_write_plan_documents_and_group_cards_into_epics() {
         assert!(card.contains("\"epic\": \"orders\""), "{card}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hub_records_connected_client_name_as_delegated_by() {
+    use pitcrew_store::JobFilter;
+    use rmcp::ClientHandler;
+    use rmcp::model::{ClientInfo, Implementation};
+
+    #[derive(Clone, Default)]
+    struct NamedClient;
+
+    impl ClientHandler for NamedClient {
+        fn get_info(&self) -> ClientInfo {
+            let mut info = ClientInfo::default();
+            info.client_info = Implementation::new("test-hub", "0.1.0");
+            info
+        }
+    }
+
+    let (_dir, jobs) = project("", vec![writer("codex")]);
+    let (server_side, client_side) = tokio::io::duplex(1 << 20);
+    let server_jobs = jobs.clone();
+    let server = tokio::spawn(async move {
+        HubServer::new(server_jobs)
+            .serve(server_side)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let client = NamedClient.serve(client_side).await.unwrap();
+
+    let card = serde_json::to_value(common::card("C-1", "git cat-file -e HEAD:out.txt")).unwrap();
+    let create_params =
+        CallToolRequestParams::new("card_create").with_arguments(card.as_object().unwrap().clone());
+    let create_res = client.call_tool(create_params).await.unwrap();
+    assert_ne!(create_res.is_error, Some(true));
+
+    let delegate_args = json!({"card_id": "C-1", "cli": "codex"});
+    let delegate_params = CallToolRequestParams::new("delegate")
+        .with_arguments(delegate_args.as_object().unwrap().clone());
+    let delegate_res = client.call_tool(delegate_params).await.unwrap();
+    assert_ne!(delegate_res.is_error, Some(true));
+
+    let recorded = jobs.list(&JobFilter::default()).unwrap();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].delegated_by.as_deref(), Some("test-hub"));
+
+    client.cancel().await.unwrap();
+    server.await.unwrap();
+}

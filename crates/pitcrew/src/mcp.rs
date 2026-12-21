@@ -391,6 +391,16 @@ impl ServerHandler for HubServer {
     fn get_info(&self) -> rmcp::model::ServerConfig {
         config(HUB_INSTRUCTIONS)
     }
+
+    async fn initialize(
+        &self,
+        request: rmcp::model::InitializeRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::InitializeResult, ErrorData> {
+        self.jobs.set_hub_client(&request.client_info.name);
+        context.peer.set_peer_info(request.clone());
+        self.negotiate_initialize(&request)
+    }
 }
 
 /// Longest note a worker may leave.
