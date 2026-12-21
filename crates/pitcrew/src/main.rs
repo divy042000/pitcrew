@@ -94,6 +94,11 @@ enum Command {
         #[arg(long)]
         create: bool,
     },
+    /// Manage project skills in `.pitcrew/brain/skills`.
+    Skills {
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
     /// Approve what agents may do on their own.
     Charter {
         #[command(subcommand)]
@@ -158,6 +163,26 @@ enum ConfigAction {
     Check,
 }
 
+#[derive(Subcommand)]
+enum SkillsAction {
+    /// List skills in the brain.
+    List,
+    /// Add or update a skill from a markdown file.
+    Add {
+        /// Skill name.
+        name: String,
+        /// Path to the SKILL.md file.
+        file: PathBuf,
+    },
+    /// Remove a skill from the brain.
+    Remove {
+        /// Skill name.
+        name: String,
+    },
+    /// Sync brain skills into the configured target folders.
+    Sync,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     /// A task card.
@@ -201,6 +226,12 @@ async fn main() -> anyhow::Result<()> {
         Command::SyncInstructions { create } => {
             commands::sync_instructions(&dir, create, &mut out)?;
         }
+        Command::Skills { action } => match action {
+            SkillsAction::List => commands::skills_list(&dir, &mut out)?,
+            SkillsAction::Add { name, file } => commands::skills_add(&dir, &name, &file, &mut out)?,
+            SkillsAction::Remove { name } => commands::skills_remove(&dir, &name, &mut out)?,
+            SkillsAction::Sync => commands::skills_sync(&dir, &mut out)?,
+        },
         Command::Charter { action } => match action {
             CharterAction::Approve => commands::charter_approve(&dir, &mut out)?,
             CharterAction::Status => commands::charter_status(&dir, &mut out)?,

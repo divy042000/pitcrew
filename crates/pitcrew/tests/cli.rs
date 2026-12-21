@@ -400,3 +400,67 @@ fn a_timeout_outside_a_day_is_refused() {
     assert!(!out.status.success());
     assert!(text(&out).contains("timeout_minutes"), "{}", text(&out));
 }
+
+#[test]
+fn skills_add_list_remove_and_skip_user_folders() {
+    let dir = repo();
+    assert!(run(dir.path(), &["init"]).status.success());
+
+    let skill_src = dir.path().join("my-skill.md");
+    let skill_body = "---\nname: my-skill\ndescription: Checks formatting\n---\nRun fmt.\n";
+    fs::write(&skill_src, skill_body).unwrap();
+
+    let added = run(
+        dir.path(),
+        &["skills", "add", "my-skill", skill_src.to_str().unwrap()],
+    );
+    assert!(added.status.success(), "{}", text(&added));
+    assert!(text(&added).contains("written .claude/skills/my-skill"));
+
+    let managed_dir = dir.path().join(".claude/skills/my-skill");
+    assert_eq!(
+        fs::read_to_string(managed_dir.join("SKILL.md")).unwrap(),
+        skill_body
+    );
+    assert!(managed_dir.join(".pitcrew-managed").exists());
+
+    let listed = text(&run(dir.path(), &["skills", "list"]));
+    assert!(
+        listed.contains("my-skill")
+            && listed.contains("Checks formatting")
+            && listed.contains(&format!("{} chars", skill_body.chars().count())),
+        "{listed}"
+    );
+
+    let removed = run(dir.path(), &["skills", "remove", "my-skill"]);
+    assert!(removed.status.success(), "{}", text(&removed));
+    assert!(text(&removed).contains("removed .claude/skills/my-skill"));
+    assert!(!managed_dir.exists());
+
+    // Pre-existing user folder without `.pitcrew-managed` is left alone and reported as skipped.
+    let user_dir = dir.path().join(".claude/skills/user-skill");
+    fs::create_dir_all(&user_dir).unwrap();
+    fs::write(user_dir.join("SKILL.md"), "user owned\n").unwrap();
+
+    let user_src = dir.path().join("user-skill.md");
+    fs::write(
+        &user_src,
+        "---\nname: user-skill\ndescription: Brain copy\n---\nBrain body.\n",
+    )
+    .unwrap();
+    let added_user = run(
+        dir.path(),
+        &["skills", "add", "user-skill", user_src.to_str().unwrap()],
+    );
+    assert!(added_user.status.success(), "{}", text(&added_user));
+    assert!(
+        text(&added_user).contains("skipped .claude/skills/user-skill"),
+        "{}",
+        text(&added_user)
+    );
+    assert_eq!(
+        fs::read_to_string(user_dir.join("SKILL.md")).unwrap(),
+        "user owned\n"
+    );
+    assert!(!user_dir.join(".pitcrew-managed").exists());
+}

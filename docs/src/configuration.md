@@ -175,6 +175,15 @@ only the folders those files are in (plus the files at the top of the project). 
 checks then fails with a "file not found" message, pitcrew widens the worktree to everything, once,
 records a `widened` event and runs the checks again.
 
+## Skills
+
+Project skills live in `.pitcrew/brain/skills/<name>/SKILL.md` and are managed with
+`pitcrew skills`. Each time a job creates a worktree (and on `pitcrew skills add`, `remove` or
+`sync`), pitcrew copies them into the folders listed in `[skills] targets` (default
+`[".claude/skills"]`, which is read by both Claude Code and Antigravity) and excludes them from
+commits via `.git/info/exclude`. Pitcrew only writes or removes folders that carry its
+`.pitcrew-managed` marker; your own skill folders without the marker are left untouched.
+
 ## Usage windows
 
 CLIs don't say how much allowance is left, so pitcrew learns it. It counts the tokens it sends to

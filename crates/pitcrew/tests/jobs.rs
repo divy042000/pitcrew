@@ -642,3 +642,36 @@ async fn parallel_jobs_get_distinct_slots_and_started_ms() {
     until(&jobs, first, JobStatus::Cancelled).await;
     until(&jobs, second, JobStatus::Cancelled).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skills_reach_worktrees_but_never_the_job_branch() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    let brain = dir.path().join(".pitcrew/brain");
+    pitcrew_brain::skills::add(
+        &brain,
+        "my-skill",
+        "---\nname: my-skill\ndescription: Project skill\n---\nFollow these steps.\n",
+    )
+    .unwrap();
+
+    jobs.create_card(&card("SK-1", CHECK)).unwrap();
+    let id = jobs.delegate("SK-1", "codex", None).unwrap().id;
+    let job = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(job.status, JobStatus::Succeeded);
+
+    let wt = job.worktree.as_ref().unwrap();
+    assert!(wt.join(".claude/skills/my-skill/SKILL.md").exists());
+    assert!(wt.join(".claude/skills/my-skill/.pitcrew-managed").exists());
+
+    let branch = job.branch.as_ref().unwrap();
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["ls-tree", "-r", "--name-only", branch])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let tree = String::from_utf8_lossy(&out.stdout);
+    assert!(!tree.contains(".claude/skills"), "{tree}");
+    assert!(!tree.contains("my-skill"), "{tree}");
+}

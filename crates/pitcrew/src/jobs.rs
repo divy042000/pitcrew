@@ -1633,7 +1633,7 @@ impl JobManager {
     /// A new worktree for an attempt at `card`: sparse when the card is small
     /// enough, else whole.
     fn checkout(&self, card: &TaskCard, attempt: u32) -> Result<Worktree, JobError> {
-        if self.is_sparse(card) {
+        let wt = if self.is_sparse(card) {
             let paths: Vec<String> = card
                 .files_in_scope
                 .iter()
@@ -1643,11 +1643,21 @@ impl JobManager {
                 .collect();
             match self.repo.create_sparse(&card.id, attempt, &paths) {
                 // A path git can't use: give the worker the whole project instead.
-                Err(GitError::BadPath(_)) => {}
-                other => return Ok(other?),
+                Err(GitError::BadPath(_)) => self.repo.create(&card.id, attempt)?,
+                other => other?,
             }
-        }
-        Ok(self.repo.create(&card.id, attempt)?)
+        } else {
+            self.repo.create(&card.id, attempt)?
+        };
+        let report =
+            pitcrew_brain::skills::sync(&wt.path, &self.brain(), &self.config.skills.targets);
+        let patterns: Vec<String> = report
+            .written
+            .iter()
+            .map(|p| format!("/{}/", p.trim_matches('/')))
+            .collect();
+        let _ = self.repo.exclude(&patterns);
+        Ok(wt)
     }
 
     /// Waits for a free slot on `cli`, and for any usage limit on it to reset.
