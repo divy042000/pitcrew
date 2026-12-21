@@ -86,6 +86,7 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
         .route("/api/decide", post(decide))
         .route("/api/pause", post(pause))
         .route("/api/org", post(org))
+        .route("/api/skill", post(skill))
         .layer(middleware::from_fn_with_state(project.clone(), guard))
         .with_state(project)
 }
@@ -236,6 +237,48 @@ async fn org(State(project): State<Arc<Project>>, headers: HeaderMap, body: Byte
             .into_response(),
             Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         },
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SkillRequest {
+    action: String,
+    name: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
+/// Adds or deletes a project skill and syncs managed target folders.
+async fn skill(State(project): State<Arc<Project>>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(req) = serde_json::from_slice::<SkillRequest>(&body) else {
+        return (StatusCode::BAD_REQUEST, "expected {action, name, text?}").into_response();
+    };
+    let mut sink = Vec::new();
+    match req.action.as_str() {
+        "add" => {
+            let Some(text) = req.text.as_deref() else {
+                return (StatusCode::BAD_REQUEST, "missing text for add").into_response();
+            };
+            match crate::commands::skills_add_text(project.repo.root(), &req.name, text, &mut sink)
+            {
+                Ok(()) => Json(json!({"done": "add"})).into_response(),
+                Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+            }
+        }
+        "delete" => {
+            match crate::commands::skills_remove(project.repo.root(), &req.name, &mut sink) {
+                Ok(()) => Json(json!({"done": "delete"})).into_response(),
+                Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+            }
+        }
+        other => (
+            StatusCode::BAD_REQUEST,
+            format!("action must be add or delete, not `{other}`"),
+        )
+            .into_response(),
     }
 }
 
@@ -492,6 +535,27 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         Err(_) => Config::default(),
     };
     let terminals = terminals(&config, &raw_jobs, &cards);
+    let brain = home.join("brain");
+    let first_target = config.skills.targets.first();
+    let skills: Vec<Value> = pitcrew_brain::skills::list(&brain)
+        .into_iter()
+        .map(|s| {
+            let live = first_target.is_some_and(|target| {
+                repo.root()
+                    .join(target)
+                    .join(&s.name)
+                    .join(".pitcrew-managed")
+                    .exists()
+            });
+            json!({
+                "name": s.name,
+                "description": s.description,
+                "text": s.text,
+                "chars": s.text.chars().count(),
+                "live": live,
+            })
+        })
+        .collect();
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
         "terminals": terminals,
@@ -500,5 +564,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         "stats": summarize(&ledger),
         "usage": usage(&windows, &ledger, pitcrew_store::now_ms()),
         "org": config.org,
+        "skills": skills,
+        "skill_targets": config.skills.targets,
     }))
 }

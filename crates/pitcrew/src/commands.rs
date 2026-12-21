@@ -777,14 +777,19 @@ fn sync_skills_in_repo(repo: &Repo, config: &Config, out: &mut impl Write) -> Re
     Ok(())
 }
 
-/// Adds or updates a project skill from `file`, then syncs it to the repo root.
-pub fn skills_add(dir: &Path, name: &str, file: &Path, out: &mut impl Write) -> Result<()> {
+/// Adds or updates a project skill from `text`, then syncs it to the repo root.
+pub fn skills_add_text(dir: &Path, name: &str, text: &str, out: &mut impl Write) -> Result<()> {
     let (repo, loaded) = open(dir)?;
-    let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let brain = repo.root().join(".pitcrew/brain");
-    pitcrew_brain::skills::add(&brain, name, &text)?;
+    pitcrew_brain::skills::add(&brain, name, text)?;
     writeln!(out, "added skill {name}")?;
     sync_skills_in_repo(&repo, &loaded.config, out)
+}
+
+/// Adds or updates a project skill from `file`, then syncs it to the repo root.
+pub fn skills_add(dir: &Path, name: &str, file: &Path, out: &mut impl Write) -> Result<()> {
+    let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    skills_add_text(dir, name, &text, out)
 }
 
 /// Removes a project skill from the brain, then syncs the repo root.
