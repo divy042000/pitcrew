@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `pitcrew doctor` skips a CLI that nothing uses; `pitcrew init` writes the path of an Antigravity that is not on PATH; the MCP server names itself pitcrew and gives the hub instructions.
+- A release now builds one-line installers (shell, PowerShell, npm as `@divy042000/pitcrew`); nothing is published until you tag a release.
 - The dashboard shows a terminal board (which task is in which slot of each runner, who asked for it, how long it has run) and manages project skills (add with a preview, delete); `pitcrew skills` does the same from the CLI. Skills live in `.pitcrew/brain/skills` and are copied into `.claude/skills` (read by Claude Code and Antigravity) and into each worker's worktree without being committed.
 - `[runners.<cli>] timeout_minutes` (30 by default) stops a stuck run; `pitcrew dashboard` opens the browser; `doctor` reports the configuration; `logs` joins streamed message fragments.
 - Antigravity is told which shell commands can run (any other ends its turn with no result), usage weighing counts cached tokens beside the input when they outnumber it, and `pitcrew stats` sizes its model column to the longest name.

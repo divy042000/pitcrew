@@ -57,14 +57,6 @@ $ pitcrew dashboard          # jobs, diffs, terminals, skills, one page on your 
 Then ask your hub for something small and checkable. The [quickstart](docs/src/quickstart.md)
 walks through it.
 
-### After the first release
-
-Once a release exists at <https://github.com/divy042000/pitcrew/releases>, you will not need Rust; every installer downloads the prebuilt binary from the GitHub release and pitcrew never needs Rust after that:
-
-- **macOS and Linux:** `curl --proto '=https' --tlsv1.2 -LsSf https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.sh | sh`
-- **Windows PowerShell:** `powershell -ExecutionPolicy Bypass -c "irm https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.ps1 | iex"`
-- **npm** (`@divy042000/pitcrew`, scoped because `pitcrew` belongs to another project): `npm install -g @divy042000/pitcrew` and `npx @divy042000/pitcrew init`
-
 ## What you get
 
 | | |
