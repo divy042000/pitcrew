@@ -57,6 +57,14 @@ $ pitcrew dashboard          # jobs, diffs, terminals, skills, one page on your 
 Then ask your hub for something small and checkable. The [quickstart](docs/src/quickstart.md)
 walks through it.
 
+### After the first release
+
+Once a release exists at <https://github.com/divy042000/pitcrew/releases>, you will not need Rust; every installer downloads the prebuilt binary from the GitHub release and pitcrew never needs Rust after that:
+
+- **macOS and Linux:** `curl --proto '=https' --tlsv1.2 -LsSf https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.sh | sh`
+- **Windows PowerShell:** `powershell -ExecutionPolicy Bypass -c "irm https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.ps1 | iex"`
+- **npm** (`@divy042000/pitcrew`, scoped because `pitcrew` belongs to another project): `npm install -g @divy042000/pitcrew` and `npx @divy042000/pitcrew init`
+
 ## What you get
 
 | | |
@@ -298,8 +306,26 @@ These commands exist in the code today. None can be installed until there is a r
 
 ## How do I install pitcrew?
 
-pitcrew has no release yet. Once v0.1 is released, it is expected to install with
-`cargo install pitcrew`, followed by `pitcrew init` inside a project.
+There is no release yet, so until the first release, the way in is building from source with `cargo` (see [Try it in five minutes](#try-it-in-five-minutes) or [docs/src/install.md](docs/src/install.md)).
+
+### After the first release
+
+Once a release exists at <https://github.com/divy042000/pitcrew/releases>, every installer downloads the prebuilt binary from the GitHub release and pitcrew never needs Rust after that:
+
+- **macOS and Linux:**
+  ```console
+  $ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.sh | sh
+  ```
+- **Windows PowerShell:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -c "irm https://github.com/divy042000/pitcrew/releases/latest/download/pitcrew-installer.ps1 | iex"
+  ```
+- **npm** (scoped `@divy042000/pitcrew` because the plain npm name `pitcrew` belongs to another project):
+  ```console
+  $ npm install -g @divy042000/pitcrew
+  $ npx @divy042000/pitcrew init
+  ```
+- **Prebuilt archives:** `pitcrew-<target>.tar.xz` (`pitcrew-x86_64-pc-windows-msvc.zip` on Windows) for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`, plus `pitcrew-installer.sh`, `pitcrew-installer.ps1`, and `pitcrew-npm-package.tar.gz`.
 
 ## What is on the pitcrew roadmap?
 
