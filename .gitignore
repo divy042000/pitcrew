@@ -9,3 +9,7 @@
 .pitcrew/logs/
 .pitcrew/*.db
 /docs/book/
+.pitcrew/results/
+.pitcrew/paused
+.pitcrew/charter.approved
+.pitcrew/pitcrew.db*
