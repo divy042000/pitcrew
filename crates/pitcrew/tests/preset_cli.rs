@@ -30,7 +30,7 @@ staff = [\"codex:low\"]
 max_parallel = 4
 path = \"/usr/local/bin/codex\"
 command = [\"codex\", \"--danger\"]
-env = { TOKEN = \"secret\" }
+env = { HOME = \"/home/alice/.codex\" }
 ";
 
 fn run(dir: &Path, pitcrew_home: &Path, args: &[&str]) -> Output {

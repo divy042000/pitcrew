@@ -169,6 +169,9 @@ pub fn save(
     }
     let raw_toml = fs::read_to_string(&config_path)
         .map_err(|e| format!("could not read {}: {e}", config_path.display()))?;
+    pitcrew_core::Config::from_toml(&raw_toml).map_err(|e| {
+        format!("{CONFIG_FILE} is not valid, so it cannot be saved as a preset: {e}")
+    })?;
     let (sanitised_toml, stripped_keys) = sanitise_toml(&raw_toml)?;
 
     fs::create_dir_all(presets_home)
@@ -1127,6 +1130,10 @@ staff = [\"claude:opus\"]
 kind = \"lead\"
 staff = [\"codex:mid\"]
 
+[org.eng]
+kind = \"engineer\"
+staff = [\"codex:low\"]
+
 [runners.codex]
 max_parallel = 4 # keep this
 path = \"/usr/local/bin/codex\"
@@ -1347,7 +1354,7 @@ CUSTOM_DIR = \"/opt/custom\"
         assert!(info.has_charter_text);
         assert!(info.has_dashboard_settings);
         assert_eq!(info.verify_allow, vec!["cargo test", "cargo clippy"]);
-        assert_eq!(info.org_roles, vec!["lead", "svp"]);
+        assert_eq!(info.org_roles, vec!["eng", "lead", "svp"]);
         assert_eq!(info.runners, vec!["codex", "custom"]);
 
         assert!(show(home.path(), "missing").is_err());
@@ -1396,7 +1403,89 @@ CUSTOM_DIR = \"/opt/custom\"
 
         write_file(&empty.path().join("pitcrew.toml"), "[broken");
         let err = save(empty.path(), home.path(), "p", "", false).unwrap_err();
-        assert!(err.contains("parsed"), "{err}");
+        assert!(
+            err.starts_with("pitcrew.toml is not valid, so it cannot be saved as a preset:"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn save_refuses_invalid_config_and_leaves_presets_folder_untouched() {
+        let invalid = tempfile::tempdir().unwrap();
+        let presets_root = tempfile::tempdir().unwrap();
+        let presets_home = presets_root.path().join("presets");
+        let no_engineer_toml = "\
+config_version = 1
+hub = \"claude\"
+
+[org.svp]
+kind = \"principal\"
+staff = [\"claude:opus\"]
+";
+        write_file(&invalid.path().join("pitcrew.toml"), no_engineer_toml);
+
+        let err = save(invalid.path(), &presets_home, "bad", "desc", false).unwrap_err();
+        assert!(
+            err.starts_with("pitcrew.toml is not valid, so it cannot be saved as a preset:"),
+            "{err}"
+        );
+        assert!(!presets_home.exists());
+    }
+
+    #[test]
+    fn save_force_with_invalid_config_leaves_existing_preset_unchanged() {
+        let valid = tempfile::tempdir().unwrap();
+        let invalid = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        setup_project(valid.path());
+
+        save(valid.path(), home.path(), "team", "original", false).unwrap();
+        let preset_dir = home.path().join("team");
+        let orig_manifest = fs::read_to_string(preset_dir.join("preset.json")).unwrap();
+        let orig_toml = fs::read_to_string(preset_dir.join("pitcrew.toml")).unwrap();
+
+        let no_engineer_toml = "\
+config_version = 1
+hub = \"codex\"
+
+[org.lead]
+kind = \"lead\"
+staff = [\"codex:mid\"]
+";
+        write_file(&invalid.path().join("pitcrew.toml"), no_engineer_toml);
+
+        let err = save(invalid.path(), home.path(), "team", "replacement", true).unwrap_err();
+        assert!(
+            err.starts_with("pitcrew.toml is not valid, so it cannot be saved as a preset:"),
+            "{err}"
+        );
+
+        let entries: Vec<_> = fs::read_dir(home.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("team")]);
+        assert_eq!(
+            fs::read_to_string(preset_dir.join("preset.json")).unwrap(),
+            orig_manifest
+        );
+        assert_eq!(
+            fs::read_to_string(preset_dir.join("pitcrew.toml")).unwrap(),
+            orig_toml
+        );
+    }
+
+    #[test]
+    fn save_accepts_valid_toml() {
+        let valid = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        write_file(&valid.path().join("pitcrew.toml"), VALID_PRESET_TOML);
+
+        save(valid.path(), home.path(), "good", "Valid setup", false).unwrap();
+        let info = show(home.path(), "good").unwrap();
+        assert_eq!(info.name, "good");
+        assert_eq!(info.description, "Valid setup");
+        assert!(home.path().join("good").join("pitcrew.toml").is_file());
     }
 
     #[test]
