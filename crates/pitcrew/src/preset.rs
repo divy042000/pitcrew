@@ -1,9 +1,10 @@
 //! Named, reusable presets of project setup copied out of a project without
 //! machine-specific runner details, history, or credentials.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,28 @@ pub struct SaveReport {
     pub saved: Vec<String>,
     /// Items deliberately excluded from the preset, with reasons.
     pub left_out: Vec<String>,
+}
+
+/// One file or skill folder planned by [`plan_apply`] or carried out by [`apply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlannedWrite {
+    /// Destination path relative to the project root, using forward slashes.
+    pub path: String,
+    /// Action taken for this path: `create`, `replace` or `keep`.
+    pub action: String,
+}
+
+/// Plan returned by [`plan_apply`] and [`apply`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApplyPlan {
+    /// Planned writes (and kept items) relative to the project root.
+    pub writes: Vec<PlannedWrite>,
+    /// Verification commands listed under `[verify] allow` in the preset.
+    pub verify_allow: Vec<String>,
+    /// Names of skills included in the preset, sorted alphabetically.
+    pub skills: Vec<String>,
+    /// Warnings and follow-up steps for the founder.
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -255,6 +278,82 @@ pub fn delete(presets_home: &Path, name: &str) -> Result<(), String> {
         return Err(format!("preset `{name}` is not a folder"));
     }
     fs::remove_dir_all(&dir).map_err(|e| format!("could not delete preset `{name}`: {e}"))
+}
+
+/// Computes what [`apply`] would do to the project at `root` without modifying disk.
+///
+/// Validates `name`, ensures the preset exists and its `pitcrew.toml` parses with
+/// `pitcrew_core::Config::from_toml`, rejects unsafe preset entry names (containing
+/// `..` or absolute paths), skips symlinks, and refuses to overwrite an existing
+/// `pitcrew.toml` unless `replace` is `true`.
+pub fn plan_apply(
+    root: &Path,
+    presets_home: &Path,
+    name: &str,
+    replace: bool,
+) -> Result<ApplyPlan, String> {
+    Ok(prepare_apply(root, presets_home, name, replace)?.plan)
+}
+
+/// Applies the named preset from `presets_home` to the project at `root`.
+///
+/// Writes `pitcrew.toml` (backing up an existing file to `pitcrew.toml.bak` when
+/// `replace` is `true`), copies skills to `.pitcrew/brain/skills/<skill>/`,
+/// `brain/conventions.md` and `brain/charter.md` to `.pitcrew/brain/`, and
+/// `dashboard.json` to `.pitcrew/dashboard.json`. Existing skills and optional
+/// files are kept unless `replace` is `true`.
+///
+/// Never creates, changes or deletes `.pitcrew/charter.approved`, never reads
+/// CLI logins or credentials, and skips symlinks. Each file is written via a
+/// temporary file in the same folder and renamed into place; if anything fails
+/// after `pitcrew.toml` was replaced, `pitcrew.toml.bak` is restored.
+pub fn apply(
+    root: &Path,
+    presets_home: &Path,
+    name: &str,
+    replace: bool,
+) -> Result<ApplyPlan, String> {
+    let prepared = prepare_apply(root, presets_home, name, replace)?;
+    fs::create_dir_all(root).map_err(|e| format!("could not create {}: {e}", root.display()))?;
+
+    let root_config = root.join(CONFIG_FILE);
+    let bak_config = root.join(format!("{CONFIG_FILE}.bak"));
+    let tmp_config = unique_sibling_path(root, CONFIG_FILE, "tmp");
+    if let Err(err) = fs::write(&tmp_config, prepared.raw_toml.as_bytes()) {
+        remove_path_best_effort(&tmp_config);
+        return Err(format!("could not write {}: {err}", tmp_config.display()));
+    }
+
+    if prepared.replace_config {
+        if let Err(err) = fs::rename(&root_config, &bak_config) {
+            remove_path_best_effort(&tmp_config);
+            return Err(format!(
+                "could not back up {} to {}: {err}",
+                root_config.display(),
+                bak_config.display()
+            ));
+        }
+        if let Err(err) = fs::rename(&tmp_config, &root_config) {
+            let _ = fs::rename(&bak_config, &root_config);
+            remove_path_best_effort(&tmp_config);
+            return Err(format!(
+                "could not replace {}: {err}",
+                root_config.display()
+            ));
+        }
+    } else if let Err(err) = fs::rename(&tmp_config, &root_config) {
+        remove_path_best_effort(&tmp_config);
+        return Err(format!("could not write {}: {err}", root_config.display()));
+    }
+
+    if let Err(err) = apply_extras(root, &prepared, replace) {
+        if prepared.replace_config {
+            let _ = fs::rename(&bak_config, &root_config);
+        }
+        return Err(err);
+    }
+
+    Ok(prepared.plan)
 }
 
 fn sanitise_toml(raw: &str) -> Result<(String, Vec<String>), String> {
@@ -535,6 +634,477 @@ fn remove_path_best_effort(path: &Path) {
             let _ = fs::remove_file(path);
         }
     }
+}
+
+struct PreparedApply {
+    plan: ApplyPlan,
+    preset_dir: PathBuf,
+    raw_toml: String,
+    replace_config: bool,
+    skills_to_apply: Vec<String>,
+    optional_files: Vec<PlannedOptionalFile>,
+}
+
+struct PlannedOptionalFile {
+    src_rel: &'static str,
+    dst_rel: &'static str,
+    dst_parents: &'static [&'static str],
+    action: &'static str,
+}
+
+fn prepare_apply(
+    root: &Path,
+    presets_home: &Path,
+    name: &str,
+    replace: bool,
+) -> Result<PreparedApply, String> {
+    valid_name(name)?;
+
+    let preset_dir = presets_home.join(name);
+    let dir_meta = fs::symlink_metadata(&preset_dir).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("preset `{name}` does not exist")
+        } else {
+            format!("could not inspect preset `{name}`: {e}")
+        }
+    })?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err(format!("preset `{name}` does not exist"));
+    }
+
+    load_preset(&preset_dir, name)?;
+    let (raw_toml, verify_allow, has_runners) = load_preset_config(&preset_dir, name)?;
+    let (config_action, replace_config) = plan_config_action(root, replace)?;
+
+    let skills = collect_preset_skills(&preset_dir)?;
+    let (opt_writes, optional_files) = plan_optional_files(root, &preset_dir, replace)?;
+
+    let has_brain_writes =
+        !skills.is_empty() || optional_files.iter().any(|f| f.dst_parents.len() >= 2);
+    if has_brain_writes {
+        check_no_symlink_ancestors(root, &[".pitcrew", "brain"])?;
+    } else if !optional_files.is_empty() {
+        check_no_symlink_ancestors(root, &[".pitcrew"])?;
+    }
+    if !skills.is_empty() {
+        check_no_symlink_ancestors(root, &[".pitcrew", "brain", "skills"])?;
+    }
+
+    let mut writes = vec![PlannedWrite {
+        path: CONFIG_FILE.to_string(),
+        action: config_action.to_string(),
+    }];
+
+    let mut skills_to_apply = Vec::new();
+    for skill in &skills {
+        let dst = root
+            .join(".pitcrew")
+            .join("brain")
+            .join("skills")
+            .join(skill);
+        let action = plan_item_action(&dst, replace)?;
+        if action != "keep" {
+            skills_to_apply.push(skill.clone());
+        }
+        writes.push(PlannedWrite {
+            path: format!(".pitcrew/brain/skills/{skill}"),
+            action: action.to_string(),
+        });
+    }
+    writes.extend(opt_writes);
+
+    Ok(PreparedApply {
+        plan: ApplyPlan {
+            writes,
+            verify_allow,
+            skills,
+            notes: apply_notes(has_runners),
+        },
+        preset_dir,
+        raw_toml,
+        replace_config,
+        skills_to_apply,
+        optional_files,
+    })
+}
+
+fn load_preset_config(
+    preset_dir: &Path,
+    name: &str,
+) -> Result<(String, Vec<String>, bool), String> {
+    let preset_config_path = preset_dir.join(CONFIG_FILE);
+    let config_meta = fs::symlink_metadata(&preset_config_path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("preset `{name}` is missing {CONFIG_FILE}")
+        } else {
+            format!("could not inspect {}: {e}", preset_config_path.display())
+        }
+    })?;
+    if config_meta.file_type().is_symlink() {
+        return Err(format!(
+            "preset `{name}` has a symlink {CONFIG_FILE} and will not be followed"
+        ));
+    }
+    if !config_meta.is_file() {
+        return Err(format!("preset `{name}` has a non-file {CONFIG_FILE}"));
+    }
+    let raw_toml = fs::read_to_string(&preset_config_path)
+        .map_err(|e| format!("could not read {}: {e}", preset_config_path.display()))?;
+    let loaded = pitcrew_core::Config::from_toml(&raw_toml)
+        .map_err(|e| format!("preset `{name}` has an invalid {CONFIG_FILE}: {e}"))?;
+    let has_runners = !loaded.config.runners.is_empty();
+    Ok((raw_toml, loaded.config.verify.allow, has_runners))
+}
+
+fn plan_config_action(root: &Path, replace: bool) -> Result<(&'static str, bool), String> {
+    let root_config_path = root.join(CONFIG_FILE);
+    match fs::symlink_metadata(&root_config_path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(("create", false)),
+        Err(e) => Err(format!(
+            "could not inspect {}: {e}",
+            root_config_path.display()
+        )),
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "{} is a symlink and will not be followed",
+            root_config_path.display()
+        )),
+        Ok(meta) if !meta.is_file() => Err(format!(
+            "{} exists and is not a regular file",
+            root_config_path.display()
+        )),
+        Ok(_) if !replace => Err(format!(
+            "{CONFIG_FILE} already exists in {}; pass `--replace` to overwrite it (the old file will be kept as {CONFIG_FILE}.bak)",
+            root.display()
+        )),
+        Ok(_) => Ok(("replace", true)),
+    }
+}
+
+fn plan_item_action(dst: &Path, replace: bool) -> Result<&'static str, String> {
+    match fs::symlink_metadata(dst) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok("create"),
+        Err(e) => Err(format!("could not inspect {}: {e}", dst.display())),
+        Ok(_) if !replace => Ok("keep"),
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "{} is a symlink and will not be followed",
+            dst.display()
+        )),
+        Ok(_) => Ok("replace"),
+    }
+}
+
+fn plan_optional_files(
+    root: &Path,
+    preset_dir: &Path,
+    replace: bool,
+) -> Result<(Vec<PlannedWrite>, Vec<PlannedOptionalFile>), String> {
+    let brain_not_symlink = !is_symlink(&preset_dir.join("brain"));
+    let optional_specs: [(bool, &'static str, &'static str, &'static [&'static str]); 3] = [
+        (
+            brain_not_symlink && is_regular_file(&preset_dir.join(CONVENTIONS_REL)),
+            CONVENTIONS_REL,
+            ".pitcrew/brain/conventions.md",
+            &[".pitcrew", "brain"],
+        ),
+        (
+            brain_not_symlink && is_regular_file(&preset_dir.join(CHARTER_REL)),
+            CHARTER_REL,
+            ".pitcrew/brain/charter.md",
+            &[".pitcrew", "brain"],
+        ),
+        (
+            is_regular_file(&preset_dir.join(DASHBOARD_FILE)),
+            DASHBOARD_FILE,
+            ".pitcrew/dashboard.json",
+            &[".pitcrew"],
+        ),
+    ];
+
+    let mut writes = Vec::new();
+    let mut optional_files = Vec::new();
+    for (present, src_rel, dst_rel, dst_parents) in optional_specs {
+        if !present {
+            continue;
+        }
+        let action = plan_item_action(&root.join(dst_rel), replace)?;
+        writes.push(PlannedWrite {
+            path: dst_rel.to_string(),
+            action: action.to_string(),
+        });
+        optional_files.push(PlannedOptionalFile {
+            src_rel,
+            dst_rel,
+            dst_parents,
+            action,
+        });
+    }
+    Ok((writes, optional_files))
+}
+
+fn apply_notes(has_runners: bool) -> Vec<String> {
+    let mut notes = vec![
+        "Verification commands in `[verify] allow` will run on this computer without a sandbox."
+            .to_string(),
+        "The new pitcrew.toml cancels the existing charter approval; run `pitcrew charter approve` again."
+            .to_string(),
+    ];
+    if has_runners {
+        notes.push(
+            "Runner paths and environment settings are not part of a preset and must be set per machine."
+                .to_string(),
+        );
+    }
+    notes
+}
+
+fn apply_extras(root: &Path, prepared: &PreparedApply, replace: bool) -> Result<(), String> {
+    if !prepared.skills_to_apply.is_empty() {
+        let skills_root = ensure_dir_no_symlinks(root, &[".pitcrew", "brain", "skills"])?;
+        for skill in &prepared.skills_to_apply {
+            let src = prepared.preset_dir.join("skills").join(skill);
+            let dst = skills_root.join(skill);
+            let stage = unique_sibling_path(&skills_root, skill, "tmp");
+            if let Err(err) = copy_dir_no_symlinks_atomic(&src, &stage) {
+                remove_path_best_effort(&stage);
+                return Err(err);
+            }
+            if let Err(err) = install_dir_atomic(&stage, &dst, &skills_root, skill, replace) {
+                remove_path_best_effort(&stage);
+                return Err(err);
+            }
+        }
+    }
+
+    for opt in &prepared.optional_files {
+        if opt.action == "keep" {
+            continue;
+        }
+        ensure_dir_no_symlinks(root, opt.dst_parents)?;
+        let src = prepared.preset_dir.join(opt.src_rel);
+        let dst = root.join(opt.dst_rel);
+        copy_file_if_regular_atomic(&src, &dst)?;
+    }
+
+    Ok(())
+}
+
+fn collect_preset_skills(preset_dir: &Path) -> Result<Vec<String>, String> {
+    let skills_dir = preset_dir.join("skills");
+    let meta = match fs::symlink_metadata(&skills_dir) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("could not inspect {}: {e}", skills_dir.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let entries = fs::read_dir(&skills_dir)
+        .map_err(|e| format!("could not read {}: {e}", skills_dir.display()))?;
+    let mut skills = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|e| format!("could not read entry in {}: {e}", skills_dir.display()))?;
+        let name = validate_entry_name(&entry.file_name(), "skills")?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("could not inspect {}: {e}", entry.path().display()))?;
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        validate_dir_entries_recursive(&entry.path(), &format!("skills/{name}"))?;
+        skills.push(name);
+    }
+
+    skills.sort();
+    Ok(skills)
+}
+
+fn validate_dir_entries_recursive(dir: &Path, context: &str) -> Result<(), String> {
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("could not read {}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("could not read entry in {}: {e}", dir.display()))?;
+        let name = validate_entry_name(&entry.file_name(), context)?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("could not inspect {}: {e}", entry.path().display()))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            validate_dir_entries_recursive(&entry.path(), &format!("{context}/{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_entry_name(name: &OsStr, context: &str) -> Result<String, String> {
+    let Some(s) = name.to_str() else {
+        return Err(format!(
+            "preset entry in `{context}` has a non-UTF-8 name and is rejected"
+        ));
+    };
+    if s.is_empty() || s == "." || s.contains("..") || s.contains('/') || s.contains('\\') {
+        return Err(format!(
+            "preset entry `{s}` in `{context}` is rejected (must not contain `..` or path separators)"
+        ));
+    }
+    let path = Path::new(s);
+    if path.is_absolute() {
+        return Err(format!(
+            "preset entry `{s}` in `{context}` is rejected (must not be absolute)"
+        ));
+    }
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(s.to_string()),
+        _ => Err(format!(
+            "preset entry `{s}` in `{context}` is rejected (must be a single normal path segment)"
+        )),
+    }
+}
+
+fn check_no_symlink_ancestors(root: &Path, rel_parts: &[&str]) -> Result<(), String> {
+    let mut cur = root.to_path_buf();
+    for part in rel_parts {
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{} is a symlink and will not be followed",
+                    cur.display()
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!("{} exists and is not a folder", cur.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("could not inspect {}: {e}", cur.display())),
+        }
+    }
+    Ok(())
+}
+
+fn ensure_dir_no_symlinks(root: &Path, rel_parts: &[&str]) -> Result<PathBuf, String> {
+    let mut cur = root.to_path_buf();
+    for part in rel_parts {
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{} is a symlink and will not be followed",
+                    cur.display()
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!("{} exists and is not a folder", cur.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&cur)
+                    .map_err(|e| format!("could not create {}: {e}", cur.display()))?;
+            }
+            Err(e) => return Err(format!("could not inspect {}: {e}", cur.display())),
+        }
+    }
+    Ok(cur)
+}
+
+fn copy_dir_no_symlinks_atomic(src: &Path, dst: &Path) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(src) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("could not inspect {}: {e}", src.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Ok(false);
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("could not create {}: {e}", dst.display()))?;
+    let entries =
+        fs::read_dir(src).map_err(|e| format!("could not read {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("could not read entry in {}: {e}", src.display()))?;
+        let name = validate_entry_name(&entry.file_name(), &src.display().to_string())?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("could not inspect {}: {e}", entry.path().display()))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let child_src = entry.path();
+        let child_dst = dst.join(name);
+        if file_type.is_dir() {
+            copy_dir_no_symlinks_atomic(&child_src, &child_dst)?;
+        } else if file_type.is_file() {
+            let contents = fs::read(&child_src)
+                .map_err(|e| format!("could not read {}: {e}", child_src.display()))?;
+            write_file_atomic(&child_dst, &contents)?;
+        }
+    }
+    Ok(true)
+}
+
+fn copy_file_if_regular_atomic(src: &Path, dst: &Path) -> Result<bool, String> {
+    let meta = match fs::symlink_metadata(src) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("could not inspect {}: {e}", src.display())),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Ok(false);
+    }
+    let contents = fs::read(src).map_err(|e| format!("could not read {}: {e}", src.display()))?;
+    write_file_atomic(dst, &contents)?;
+    Ok(true)
+}
+
+fn write_file_atomic(dst: &Path, contents: &[u8]) -> Result<(), String> {
+    let parent = dst
+        .parent()
+        .ok_or_else(|| format!("destination {} has no parent folder", dst.display()))?;
+    let file_name = dst.file_name().and_then(OsStr::to_str).unwrap_or("file");
+    let tmp = unique_sibling_path(parent, file_name, "tmp");
+    if let Err(err) = fs::write(&tmp, contents) {
+        remove_path_best_effort(&tmp);
+        return Err(format!("could not write {}: {err}", tmp.display()));
+    }
+    if let Err(err) = fs::rename(&tmp, dst) {
+        remove_path_best_effort(&tmp);
+        return Err(format!("could not replace {}: {err}", dst.display()));
+    }
+    Ok(())
+}
+
+fn install_dir_atomic(
+    stage: &Path,
+    dest: &Path,
+    parent: &Path,
+    name: &str,
+    replace: bool,
+) -> Result<(), String> {
+    if !path_exists_no_follow(dest) {
+        return fs::rename(stage, dest)
+            .map_err(|e| format!("could not install skill `{name}`: {e}"));
+    }
+    if !replace {
+        return Err(format!("skill `{name}` already exists"));
+    }
+
+    let backup = unique_sibling_path(parent, name, "bak");
+    fs::rename(dest, &backup)
+        .map_err(|e| format!("could not replace existing skill `{name}`: {e}"))?;
+    if let Err(err) = fs::rename(stage, dest) {
+        let _ = fs::rename(&backup, dest);
+        return Err(format!("could not install skill `{name}`: {err}"));
+    }
+    remove_path_best_effort(&backup);
+    Ok(())
+}
+
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 #[cfg(test)]
@@ -891,5 +1461,397 @@ CUSTOM_DIR = \"/opt/custom\"
         assert!(!dir.join("skills/rust-check/linked.txt").exists());
         assert!(!dir.join("skills/rust-check/linked-dir").exists());
         assert!(!dir.join("brain/conventions.md").exists());
+    }
+
+    const VALID_PRESET_TOML: &str = "\
+config_version = 1
+hub = \"claude\"
+
+[verify]
+allow = [\"cargo test\", \"cargo clippy\"]
+
+[org.svp]
+kind = \"principal\"
+staff = [\"claude:opus\"]
+
+[org.lead]
+kind = \"lead\"
+staff = [\"codex:mid\"]
+reports_to = \"svp\"
+
+[org.sde1]
+kind = \"engineer\"
+staff = [\"agy:flash\"]
+reports_to = \"lead\"
+
+[runners.codex]
+max_parallel = 4
+path = \"/usr/local/bin/codex\"
+env = { HOME = \"/home/alice/.codex\" }
+";
+
+    fn setup_apply_project(root: &Path) {
+        setup_project(root);
+        write_file(&root.join("pitcrew.toml"), VALID_PRESET_TOML);
+    }
+
+    #[test]
+    fn plan_apply_writes_nothing() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        let plan = plan_apply(target.path(), home.path(), "starter", false).unwrap();
+        assert_eq!(fs::read_dir(target.path()).unwrap().count(), 0);
+
+        assert_eq!(plan.verify_allow, vec!["cargo test", "cargo clippy"]);
+        assert_eq!(plan.skills, vec!["alpha", "rust-check"]);
+        assert_eq!(
+            plan.writes,
+            vec![
+                PlannedWrite {
+                    path: "pitcrew.toml".to_string(),
+                    action: "create".to_string(),
+                },
+                PlannedWrite {
+                    path: ".pitcrew/brain/skills/alpha".to_string(),
+                    action: "create".to_string(),
+                },
+                PlannedWrite {
+                    path: ".pitcrew/brain/skills/rust-check".to_string(),
+                    action: "create".to_string(),
+                },
+                PlannedWrite {
+                    path: ".pitcrew/brain/conventions.md".to_string(),
+                    action: "create".to_string(),
+                },
+                PlannedWrite {
+                    path: ".pitcrew/brain/charter.md".to_string(),
+                    action: "create".to_string(),
+                },
+                PlannedWrite {
+                    path: ".pitcrew/dashboard.json".to_string(),
+                    action: "create".to_string(),
+                },
+            ]
+        );
+        let notes = plan.notes.join("\n").to_ascii_lowercase();
+        assert!(notes.contains("without a sandbox"), "{notes}");
+        assert!(notes.contains("pitcrew charter approve"), "{notes}");
+        assert!(notes.contains("runner paths"), "{notes}");
+        assert!(notes.contains("environment settings"), "{notes}");
+    }
+
+    #[test]
+    fn plan_apply_omits_runner_note_when_no_runners() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        write_file(
+            &source.path().join("pitcrew.toml"),
+            "config_version = 1\nhub = \"claude\"\n",
+        );
+        save(source.path(), home.path(), "minimal", "No runners", false).unwrap();
+
+        let plan = plan_apply(target.path(), home.path(), "minimal", false).unwrap();
+        let notes = plan.notes.join("\n").to_ascii_lowercase();
+        assert!(notes.contains("without a sandbox"), "{notes}");
+        assert!(notes.contains("pitcrew charter approve"), "{notes}");
+        assert!(!notes.contains("runner paths"), "{notes}");
+    }
+
+    #[test]
+    fn apply_into_empty_project_creates_everything_and_toml_loads() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        let plan = apply(target.path(), home.path(), "starter", false).unwrap();
+        assert!(plan.writes.iter().all(|w| w.action == "create"));
+
+        let applied_toml = fs::read_to_string(target.path().join("pitcrew.toml")).unwrap();
+        let loaded = pitcrew_core::Config::from_toml(&applied_toml).unwrap();
+        assert_eq!(
+            loaded.config.verify.allow,
+            vec!["cargo test", "cargo clippy"]
+        );
+        assert!(
+            target
+                .path()
+                .join(".pitcrew/brain/skills/alpha/SKILL.md")
+                .is_file()
+        );
+        assert_eq!(
+            fs::read_to_string(
+                target
+                    .path()
+                    .join(".pitcrew/brain/skills/rust-check/extra/helper.txt")
+            )
+            .unwrap(),
+            "helper contents\n"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/conventions.md")).unwrap(),
+            "# Conventions\nUse rustfmt.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/charter.md")).unwrap(),
+            "# Charter\nAlways review.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/dashboard.json")).unwrap(),
+            "{\"theme\":\"dark\"}\n"
+        );
+        assert!(!target.path().join(".pitcrew/charter.approved").exists());
+    }
+
+    #[test]
+    fn apply_onto_existing_toml_refused_without_replace_and_backs_up_with_replace() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        let old_toml = "config_version = 1\nhub = \"codex\"\n";
+        write_file(&target.path().join("pitcrew.toml"), old_toml);
+        write_file(&target.path().join("pitcrew.toml.bak"), "stale backup");
+
+        let err = plan_apply(target.path(), home.path(), "starter", false).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(err.contains("--replace"), "{err}");
+        assert!(err.contains("pitcrew.toml.bak"), "{err}");
+
+        let err = apply(target.path(), home.path(), "starter", false).unwrap_err();
+        assert!(err.contains("--replace"), "{err}");
+        assert_eq!(
+            fs::read_to_string(target.path().join("pitcrew.toml")).unwrap(),
+            old_toml
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join("pitcrew.toml.bak")).unwrap(),
+            "stale backup"
+        );
+
+        let plan = apply(target.path(), home.path(), "starter", true).unwrap();
+        assert_eq!(plan.writes[0].action, "replace");
+        assert_eq!(
+            fs::read_to_string(target.path().join("pitcrew.toml.bak")).unwrap(),
+            old_toml
+        );
+        let new_toml = fs::read_to_string(target.path().join("pitcrew.toml")).unwrap();
+        assert!(new_toml.contains("hub = \"claude\""), "{new_toml}");
+    }
+
+    #[test]
+    fn existing_skills_and_conventions_kept_without_replace_and_replaced_with_it() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        write_file(
+            &target.path().join(".pitcrew/brain/skills/alpha/SKILL.md"),
+            "existing alpha\n",
+        );
+        write_file(
+            &target.path().join(".pitcrew/brain/skills/alpha/local.txt"),
+            "keep me\n",
+        );
+        write_file(
+            &target.path().join(".pitcrew/brain/conventions.md"),
+            "local conventions\n",
+        );
+
+        let plan = apply(target.path(), home.path(), "starter", false).unwrap();
+        let action_of = |path: &str| {
+            plan.writes
+                .iter()
+                .find(|w| w.path == path)
+                .map(|w| w.action.as_str())
+        };
+        assert_eq!(action_of(".pitcrew/brain/skills/alpha"), Some("keep"));
+        assert_eq!(
+            action_of(".pitcrew/brain/skills/rust-check"),
+            Some("create")
+        );
+        assert_eq!(action_of(".pitcrew/brain/conventions.md"), Some("keep"));
+        assert_eq!(action_of(".pitcrew/brain/charter.md"), Some("create"));
+
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/skills/alpha/SKILL.md")).unwrap(),
+            "existing alpha\n"
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/conventions.md")).unwrap(),
+            "local conventions\n"
+        );
+
+        let plan = apply(target.path(), home.path(), "starter", true).unwrap();
+        let action_of = |path: &str| {
+            plan.writes
+                .iter()
+                .find(|w| w.path == path)
+                .map(|w| w.action.as_str())
+        };
+        assert_eq!(action_of(".pitcrew/brain/skills/alpha"), Some("replace"));
+        assert_eq!(action_of(".pitcrew/brain/conventions.md"), Some("replace"));
+
+        assert!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/skills/alpha/SKILL.md"))
+                .unwrap()
+                .contains("Alpha skill.")
+        );
+        assert!(
+            !target
+                .path()
+                .join(".pitcrew/brain/skills/alpha/local.txt")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(target.path().join(".pitcrew/brain/conventions.md")).unwrap(),
+            "# Conventions\nUse rustfmt.\n"
+        );
+    }
+
+    #[test]
+    fn charter_approved_is_untouched_when_present() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        let approved_path = target.path().join(".pitcrew/charter.approved");
+        write_file(&approved_path, "sha256:abc123\n");
+        write_file(
+            &target.path().join("pitcrew.toml"),
+            "config_version = 1\nhub = \"codex\"\n",
+        );
+
+        apply(target.path(), home.path(), "starter", true).unwrap();
+        assert_eq!(
+            fs::read_to_string(&approved_path).unwrap(),
+            "sha256:abc123\n"
+        );
+    }
+
+    #[test]
+    fn invalid_preset_toml_and_bad_names_are_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+
+        for bad in ["..", "a/b", "../escape", "a\\b", "", "-bad"] {
+            assert!(
+                plan_apply(target.path(), home.path(), bad, false).is_err(),
+                "{bad:?}"
+            );
+            assert!(
+                apply(target.path(), home.path(), bad, false).is_err(),
+                "{bad:?}"
+            );
+        }
+
+        // Valid manifest, invalid TOML (parse error).
+        let bad_dir = home.path().join("bad-toml");
+        write_file(
+            &bad_dir.join("preset.json"),
+            r#"{"version":1,"name":"bad-toml","description":"broken"}"#,
+        );
+        write_file(&bad_dir.join("pitcrew.toml"), "[broken");
+
+        let err = plan_apply(target.path(), home.path(), "bad-toml", false).unwrap_err();
+        assert!(err.contains("invalid pitcrew.toml"), "{err}");
+        let err = apply(target.path(), home.path(), "bad-toml", false).unwrap_err();
+        assert!(err.contains("invalid pitcrew.toml"), "{err}");
+        assert!(!target.path().join("pitcrew.toml").exists());
+
+        // Valid TOML syntax, invalid pitcrew config version.
+        let wrong_ver = home.path().join("wrong-cfg");
+        write_file(
+            &wrong_ver.join("preset.json"),
+            r#"{"version":1,"name":"wrong-cfg","description":"bad version"}"#,
+        );
+        write_file(&wrong_ver.join("pitcrew.toml"), "config_version = 99\n");
+        assert!(apply(target.path(), home.path(), "wrong-cfg", false).is_err());
+        assert!(!target.path().join("pitcrew.toml").exists());
+    }
+
+    #[test]
+    fn preset_entry_with_dotdot_is_rejected() {
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let preset_dir = home.path().join("evil");
+        write_file(
+            &preset_dir.join("preset.json"),
+            r#"{"version":1,"name":"evil","description":"bad path"}"#,
+        );
+        write_file(
+            &preset_dir.join("pitcrew.toml"),
+            "config_version = 1\nhub = \"claude\"\n",
+        );
+        write_file(&preset_dir.join("skills/safe..bad/SKILL.md"), "nope");
+
+        let err = plan_apply(target.path(), home.path(), "evil", false).unwrap_err();
+        assert!(err.contains(".."), "{err}");
+        assert!(apply(target.path(), home.path(), "evil", false).is_err());
+        assert!(!target.path().join("pitcrew.toml").exists());
+    }
+
+    #[test]
+    fn rollback_restores_bak_when_later_write_fails() {
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "starter", "Starter", false).unwrap();
+
+        let old_toml = "config_version = 1\nhub = \"codex\"\n";
+        write_file(&target.path().join("pitcrew.toml"), old_toml);
+        // Make conventions.md a directory so replacing it with a file fails.
+        fs::create_dir_all(target.path().join(".pitcrew/brain/conventions.md")).unwrap();
+
+        let err = apply(target.path(), home.path(), "starter", true).unwrap_err();
+        assert!(err.contains("conventions.md"), "{err}");
+        assert_eq!(
+            fs::read_to_string(target.path().join("pitcrew.toml")).unwrap(),
+            old_toml
+        );
+        assert!(!target.path().join("pitcrew.toml.bak").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_preset_are_skipped_when_applying() {
+        use std::os::unix::fs::symlink;
+
+        let source = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        setup_apply_project(source.path());
+        save(source.path(), home.path(), "linked", "Links", false).unwrap();
+
+        let secret = outside.path().join("secret.txt");
+        write_file(&secret, "top secret");
+
+        let preset_dir = home.path().join("linked");
+        symlink(&secret, preset_dir.join("skills/rust-check/linked.txt")).unwrap();
+        fs::remove_file(preset_dir.join("brain/conventions.md")).unwrap();
+        symlink(&secret, preset_dir.join("brain/conventions.md")).unwrap();
+
+        apply(target.path(), home.path(), "linked", false).unwrap();
+        assert!(
+            !target
+                .path()
+                .join(".pitcrew/brain/skills/rust-check/linked.txt")
+                .exists()
+        );
+        assert!(!target.path().join(".pitcrew/brain/conventions.md").exists());
     }
 }
