@@ -27,6 +27,7 @@ use ulid::Ulid;
 use crate::dashboard_settings::{self, DashboardSettings};
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
+use crate::preset;
 
 const PAGE: &str = include_str!("dashboard.html");
 const TOKEN_HEADER: &str = "x-pitcrew-token";
@@ -35,6 +36,7 @@ struct Project {
     repo: Repo,
     token: String,
     port: u16,
+    presets_home: Option<PathBuf>,
 }
 
 /// A bound dashboard, ready to serve.
@@ -79,7 +81,17 @@ impl Dashboard {
 
 /// The dashboard's routes.
 pub fn router(repo: Repo, token: String, port: u16) -> Router {
-    let project = Arc::new(Project { repo, token, port });
+    router_with(repo, token, port, preset::home_dir())
+}
+
+/// The dashboard's routes with an explicit presets folder.
+pub fn router_with(repo: Repo, token: String, port: u16, presets_home: Option<PathBuf>) -> Router {
+    let project = Arc::new(Project {
+        repo,
+        token,
+        port,
+        presets_home,
+    });
     Router::new()
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/state", get(state))
@@ -89,6 +101,7 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
         .route("/api/org", post(org))
         .route("/api/skill", post(skill))
         .route("/api/settings", post(settings))
+        .route("/api/preset", post(preset_action))
         .layer(middleware::from_fn_with_state(project.clone(), guard))
         .with_state(project)
 }
@@ -285,6 +298,75 @@ async fn skill(State(project): State<Arc<Project>>, headers: HeaderMap, body: By
 }
 
 #[derive(serde::Deserialize)]
+struct PresetRequest {
+    action: String,
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    force: Option<bool>,
+}
+
+/// Saves or deletes a reusable preset. Applying a preset rewrites
+/// `pitcrew.toml` and stays a terminal command, so there is no apply action.
+async fn preset_action(
+    State(project): State<Arc<Project>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Some(refused) = post_refused(&project, &headers) {
+        return refused.into_response();
+    }
+    let Ok(req) = serde_json::from_slice::<PresetRequest>(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "expected {action, name, description?, force?}",
+        )
+            .into_response();
+    };
+    let require_home = || {
+        project.presets_home.as_deref().ok_or((
+            StatusCode::CONFLICT,
+            "presets folder is not configured; set PITCREW_HOME",
+        ))
+    };
+    match req.action.as_str() {
+        "save" => {
+            let home = match require_home() {
+                Ok(home) => home,
+                Err(resp) => return resp.into_response(),
+            };
+            let description = req.description.as_deref().unwrap_or_default();
+            let force = req.force.unwrap_or(false);
+            match preset::save(project.repo.root(), home, &req.name, description, force) {
+                Ok(report) => Json(json!({
+                    "saved": req.name,
+                    "saved_items": report.saved,
+                    "left_out": report.left_out,
+                }))
+                .into_response(),
+                Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+            }
+        }
+        "delete" => {
+            let home = match require_home() {
+                Ok(home) => home,
+                Err(resp) => return resp.into_response(),
+            };
+            match preset::delete(home, &req.name) {
+                Ok(()) => Json(json!({"deleted": req.name})).into_response(),
+                Err(why) => (StatusCode::BAD_REQUEST, why).into_response(),
+            }
+        }
+        other => (
+            StatusCode::BAD_REQUEST,
+            format!("action must be save or delete, not `{other}`"),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
 struct PauseRequest {
     paused: bool,
 }
@@ -395,7 +477,7 @@ fn usage(
 }
 
 async fn state(State(project): State<Arc<Project>>) -> Response {
-    match read(&project.repo) {
+    match read(&project.repo, project.presets_home.as_deref()) {
         Ok(value) => Json(value).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
@@ -652,7 +734,7 @@ fn job_items(
 }
 
 /// Everything the page shows, read fresh.
-fn read(repo: &Repo) -> anyhow::Result<Value> {
+fn read(repo: &Repo, presets_home: Option<&std::path::Path>) -> anyhow::Result<Value> {
     let home = repo.root().join(".pitcrew");
     let db = home.join("pitcrew.db");
     let (raw_jobs, ledger, queued, windows) = if db.exists() {
@@ -699,6 +781,8 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         })
         .collect();
     let (settings, settings_warning) = dashboard_settings::load(repo.root());
+    let presets = presets_home.map_or_else(Vec::new, preset::list);
+    let presets_available = presets_home.is_some();
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
         "summary": summary,
@@ -712,5 +796,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         "skill_targets": config.skills.targets,
         "settings": settings,
         "settings_warning": settings_warning,
+        "presets": presets,
+        "presets_available": presets_available,
     }))
 }
