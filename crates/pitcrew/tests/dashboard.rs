@@ -7,7 +7,7 @@ mod common;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use common::{card, project, writer};
-use pitcrew::dashboard::{Dashboard, router};
+use pitcrew::dashboard::{Dashboard, router, router_with};
 use pitcrew_git::Repo;
 use tower::ServiceExt as _;
 
@@ -767,4 +767,204 @@ async fn summary_failed_counts_cards_whose_latest_build_job_failed() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let state: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(state["summary"]["failed"], 1);
+}
+
+async fn get_with(
+    dir: &std::path::Path,
+    presets: Option<std::path::PathBuf>,
+    uri: &str,
+) -> (StatusCode, String) {
+    let app = router_with(Repo::discover(dir).unwrap(), "secret".into(), 4000, presets);
+    let request = Request::get(uri)
+        .header("host", "127.0.0.1:4000")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+async fn post_with(
+    dir: &std::path::Path,
+    presets: Option<std::path::PathBuf>,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, String) {
+    let app = router_with(Repo::discover(dir).unwrap(), "secret".into(), 4000, presets);
+    let mut request = Request::post(uri).header("host", "127.0.0.1:4000");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preset_guards_refuse_missing_token_bad_names_and_apply() {
+    let (dir, _jobs) = project("", vec![]);
+    let toml_path = dir.path().join("pitcrew.toml");
+    let toml_before = std::fs::read_to_string(&toml_path).unwrap();
+    let presets_parent = tempfile::tempdir().unwrap();
+    let presets_dir = presets_parent.path().join("presets");
+    std::fs::create_dir(&presets_dir).unwrap();
+    let home = Some(presets_dir.clone());
+
+    // POST without the token is refused with 403.
+    let (status, _) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &[("content-type", "application/json")],
+        r#"{"action":"save","name":"starter"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!presets_dir.join("starter").exists());
+
+    // A bad name such as ../x is 400 and creates nothing outside the presets folder.
+    let (status, why) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"save","name":"../x"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert_ne!(why, "");
+    assert!(!presets_parent.path().join("x").exists());
+
+    // There is no apply action, and pitcrew.toml is never touched.
+    let (status, why) = post_with(
+        dir.path(),
+        home,
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"apply","name":"starter"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), toml_before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presets_can_be_saved_listed_replaced_and_deleted() {
+    let (dir, _jobs) = project("", vec![]);
+    let toml_path = dir.path().join("pitcrew.toml");
+    let toml_before = std::fs::read_to_string(&toml_path).unwrap();
+    let presets_parent = tempfile::tempdir().unwrap();
+    let presets_dir = presets_parent.path().join("presets");
+    std::fs::create_dir(&presets_dir).unwrap();
+    let home = Some(presets_dir);
+
+    // State starts with no presets and presets_available true.
+    let (status, body) = get_with(dir.path(), home.clone(), "/api/state?token=secret").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(state["presets_available"], true);
+    assert_eq!(state["presets"], serde_json::json!([]));
+
+    // Valid save reports saved items and what was left out, and appears in the next state.
+    let (status, body) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"save","name":"starter","description":"First preset"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["saved"], "starter");
+    assert!(
+        saved["saved_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.contains("pitcrew.toml")))
+    );
+    assert_ne!(saved["left_out"], serde_json::json!([]));
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), toml_before);
+
+    let (status, state_body) = get_with(dir.path(), home.clone(), "/api/state?token=secret").await;
+    assert_eq!(status, StatusCode::OK, "{state_body}");
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    let presets = state["presets"].as_array().unwrap();
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0]["name"], "starter");
+    assert_eq!(presets[0]["description"], "First preset");
+
+    // Saving the same name again without force is refused.
+    let (status, why) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"save","name":"starter","description":"Updated"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
+    assert!(why.contains("already exists"), "{why}");
+
+    // Saving the same name with force works and updates the preset.
+    let (status, body) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"save","name":"starter","description":"Updated","force":true}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, state_body) = get_with(dir.path(), home.clone(), "/api/state?token=secret").await;
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["presets"][0]["description"], "Updated");
+
+    // Delete removes the preset.
+    let (status, body) = post_with(
+        dir.path(),
+        home.clone(),
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"delete","name":"starter"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"deleted": "starter"})
+    );
+    let (_, state_body) = get_with(dir.path(), home, "/api/state?token=secret").await;
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["presets"], serde_json::json!([]));
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), toml_before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn presets_without_a_folder_are_unavailable_and_refuse_saves() {
+    let (dir, _jobs) = project("", vec![]);
+
+    let (status, body) = get_with(dir.path(), None, "/api/state?token=secret").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(state["presets_available"], false);
+    assert_eq!(state["presets"], serde_json::json!([]));
+
+    let (status, why) = post_with(
+        dir.path(),
+        None,
+        "/api/preset",
+        &GOOD,
+        r#"{"action":"save","name":"starter"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{why}");
+    assert!(why.contains("PITCREW_HOME"), "{why}");
 }
