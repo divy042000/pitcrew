@@ -10,7 +10,7 @@ Key facts:
 - Agents never push, deploy or publish. Only the founder (the human) merges high-risk changes with `pitcrew apply`, approves the charter or publishes releases.
 - Claude Code as a background worker is opt-in and off by default, pending a vendor-terms check.
 - Background work, learned routing, context bundles and sparse checkouts are opt-in and off by default.
-- Commands: demo (one real card on Antigravity with the dashboard open; needs no hub), init, doctor, status, stats, inbox, apply, undo, digest, pause, resume, unpause, dashboard (terminal board, diffs, usage, skills), logs, config check, gc, charter, autonomy, flag, sync-instructions, skills, schema, mcp (hub tools) and mcp --role worker (worker tools).
+- Commands: demo (one real card on Antigravity with the dashboard open; needs no hub), init, doctor, status, stats, inbox, apply, undo, digest, pause, resume, unpause, dashboard (terminal board, diffs, usage, skills), logs, config check, gc, charter, autonomy, flag, sync-instructions, skills, preset (save, list, show, apply, delete a reusable setup), schema, mcp (hub tools) and mcp --role worker (worker tools).
 
 ## Docs
 

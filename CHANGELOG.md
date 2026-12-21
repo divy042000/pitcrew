@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `pitcrew doctor` skips a CLI that nothing uses; `pitcrew init` writes the path of an Antigravity that is not on PATH; the MCP server names itself pitcrew and gives the hub instructions.
+- Presets: `pitcrew preset save|list|show|apply|delete` and a Presets section in the dashboard keep a reusable copy of your setup (org chart, verify commands, skills, conventions, dashboard settings) and never runner paths, sign-ins or history. `apply` previews first, needs `--yes`, and never approves your charter.
 - The dashboard is redesigned into four views (Now, Work, Insights, Setup). Now leads with what needs you, each with its goal, check results, diff size and risk. Its look and behaviour are configurable in Setup and saved in `.pitcrew/dashboard.json`.
 - `pitcrew demo` makes a throwaway project, gives one real card to Antigravity and opens the dashboard to watch it; nothing merges until you say so.
 - A release now builds one-line installers (shell, PowerShell, npm as `@divy042000/pitcrew`); nothing is published until you tag a release.

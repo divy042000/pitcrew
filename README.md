@@ -77,6 +77,7 @@ walks through it.
 | **Undo** | `pitcrew undo <job>` reverts a merged change with a new commit. |
 | **Usage-aware scheduling** | Jobs pause at a usage limit and resume on the same CLI and account. Work never silently moves to another CLI. |
 | **A shared brain** | One project memory, one set of conventions for `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, and skills you manage once from the dashboard. |
+| **Presets** | Save your setup once (org chart, verify commands, skills, conventions) and start the next project from it with `pitcrew preset apply`. It previews first and never approves your charter. |
 | **Several accounts** | Run several Antigravity accounts side by side, each with its own usage window. |
 | **Crash resume** | If pitcrew stops mid-job, the job continues on the same CLI. |
 | **Notifications** | Run your own program when a change needs review, fails or pauses. Nothing leaves your computer. |

@@ -84,6 +84,7 @@ walks through it.
 | **Undo** | `pitcrew undo <job>` reverts a merged change with a new commit. |
 | **Usage-aware scheduling** | Jobs pause at a usage limit and resume on the same CLI and account. Work never silently moves to another CLI. |
 | **A shared brain** | One project memory, one set of conventions for `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, and skills you manage once from the dashboard. |
+| **Presets** | Save your setup once (org chart, verify commands, skills, conventions) and start the next project from it with `pitcrew preset apply`. It previews first and never approves your charter. |
 | **Several accounts** | Run several Antigravity accounts side by side, each with its own usage window. |
 | **Crash resume** | If pitcrew stops mid-job, the job continues on the same CLI. |
 | **Notifications** | Run your own program when a change needs review, fails or pauses. Nothing leaves your computer. |
@@ -950,6 +951,30 @@ You change how it looks and behaves under **Setup, Dashboard settings**. The cho
 | `notify_waiting`, `notify_failed`, `notify_paused` | true or false | true, true, false |
 
 A file that is broken or has a value out of range is ignored, the defaults apply, and the page shows a banner saying why. Delete the file to go back to the defaults.
+
+## Presets: reuse your setup
+
+A preset is a named copy of the parts of your setup that are not tied to one project or one machine. Save one from a project you like, then start the next project from it.
+
+```console
+$ pitcrew preset save my-factory --description "Node services, Gemini workers"
+$ pitcrew preset list
+$ pitcrew preset show my-factory        # what it contains, including the verify commands
+$ cd ../next-project
+$ pitcrew preset apply my-factory       # previews only; nothing is written
+$ pitcrew preset apply my-factory --yes # writes it
+$ pitcrew charter approve               # you approve it again; apply never does
+```
+
+**What a preset keeps:** your `pitcrew.toml` (org chart, verify commands, autonomy levels, runner limits and skill targets, comments included), your skills, `conventions.md` and `charter.md` from the brain, and your dashboard settings.
+
+**What it never keeps:** runner paths, runner environment settings and runner commands, cards, decisions, notes, job history, sign-ins and tokens. Set a runner path per machine, in each project.
+
+**Where presets live:** in a `presets` folder inside your pitcrew config folder: `%APPDATA%\\pitcrew` on Windows, `$XDG_CONFIG_HOME/pitcrew` or `~/.config/pitcrew` elsewhere. Set `PITCREW_HOME` to put them somewhere else. They stay on your computer.
+
+**Applying is deliberate.** A preset's verify commands run on your computer without a sandbox, so `apply` shows every command first and writes nothing until you pass `--yes`. It refuses to overwrite an existing `pitcrew.toml` unless you pass `--replace`, which keeps the old file as `pitcrew.toml.bak`. The new `pitcrew.toml` cancels your charter approval, and only you can approve it again. Saving a preset from a `pitcrew.toml` that pitcrew itself rejects is refused.
+
+The dashboard's **Setup** view lists your presets, shows what each contains, and saves or deletes them. It can't apply one, because applying rewrites `pitcrew.toml`.
 
 ## Antigravity (`agy`) as a worker
 
