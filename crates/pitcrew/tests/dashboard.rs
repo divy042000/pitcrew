@@ -590,7 +590,7 @@ async fn state_includes_summary_counts_and_richer_job_fields() {
     assert_eq!(summary["waiting"], 1);
     assert_eq!(summary["running"], 1);
     assert_eq!(summary["slots_total"], expected_slots);
-    assert_eq!(summary["failed"], 1);
+    assert_eq!(summary["failed"], 0);
     assert_eq!(summary["paused"], 1);
     assert_eq!(summary["merged_24h"], 1);
 
@@ -731,4 +731,40 @@ async fn dashboard_settings_are_served_saved_validated_and_guarded() {
     assert_eq!(state["settings"], defaults);
     let warning = state["settings_warning"].as_str().unwrap();
     assert!(warning.contains("Ignored"), "{warning}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn summary_failed_counts_cards_whose_latest_build_job_failed() {
+    let (dir, _jobs) = project("", vec![]);
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+
+    // A card whose first build job failed and second succeeded gives failed 0.
+    let mut first = pitcrew_core::Job::new("F-1", "codex", 1);
+    first.status = pitcrew_core::JobStatus::Failed;
+    store.insert(&first).unwrap();
+
+    let mut second = pitcrew_core::Job::new("F-1", "codex", 2);
+    second.status = pitcrew_core::JobStatus::Succeeded;
+    store.insert(&second).unwrap();
+
+    // A newer failed non-build job must not count as a failed card.
+    let mut review = pitcrew_core::Job::new("F-1", "codex", 3);
+    review.purpose = pitcrew_core::Purpose::Review;
+    review.status = pitcrew_core::JobStatus::Failed;
+    store.insert(&review).unwrap();
+
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(state["summary"]["failed"], 0);
+
+    // A card whose only build job failed gives failed 1.
+    let mut only_failed = pitcrew_core::Job::new("F-2", "codex", 1);
+    only_failed.status = pitcrew_core::JobStatus::Failed;
+    store.insert(&only_failed).unwrap();
+
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(state["summary"]["failed"], 1);
 }

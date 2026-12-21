@@ -555,6 +555,9 @@ fn waiting_details(
 }
 
 /// Counts shown at the top of the dashboard.
+///
+/// `failed` counts cards whose latest `Build` job (highest id) has status
+/// `Failed`, not every failed attempt ever recorded.
 fn summary(raw_jobs: &[pitcrew_core::Job], waiting: usize, terminals: &[Value], now: u64) -> Value {
     let day_ago = now.saturating_sub(24 * 3_600_000);
     let slots_total: u64 = terminals
@@ -562,6 +565,25 @@ fn summary(raw_jobs: &[pitcrew_core::Job], waiting: usize, terminals: &[Value], 
         .filter_map(|t| t.get("max_parallel").and_then(Value::as_u64))
         .sum();
     let count_status = |status| raw_jobs.iter().filter(|j| j.status == status).count();
+    let mut latest_build: std::collections::BTreeMap<&str, &pitcrew_core::Job> =
+        std::collections::BTreeMap::new();
+    for job in raw_jobs
+        .iter()
+        .filter(|j| j.purpose == pitcrew_core::Purpose::Build)
+    {
+        latest_build
+            .entry(job.card_id.as_str())
+            .and_modify(|current| {
+                if job.id > current.id {
+                    *current = job;
+                }
+            })
+            .or_insert(job);
+    }
+    let failed = latest_build
+        .values()
+        .filter(|j| j.status == JobStatus::Failed)
+        .count();
     let merged_24h = raw_jobs
         .iter()
         .filter(|j| j.status == JobStatus::Merged && j.ended_ms.is_some_and(|t| t >= day_ago))
@@ -570,7 +592,7 @@ fn summary(raw_jobs: &[pitcrew_core::Job], waiting: usize, terminals: &[Value], 
         "waiting": waiting,
         "running": count_status(JobStatus::Running),
         "slots_total": slots_total,
-        "failed": count_status(JobStatus::Failed),
+        "failed": failed,
         "paused": count_status(JobStatus::Paused),
         "merged_24h": merged_24h,
     })
