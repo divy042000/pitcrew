@@ -376,11 +376,87 @@ fn cards(
         .collect()
 }
 
+/// Terminal board: one entry per enabled runner, with its slots and queued jobs.
+fn terminals(config: &Config, jobs: &[pitcrew_core::Job], cards: &[Value]) -> Vec<Value> {
+    let titles: std::collections::BTreeMap<&str, &str> = cards
+        .iter()
+        .filter_map(|c| Some((c.get("id")?.as_str()?, c.get("title")?.as_str()?)))
+        .collect();
+
+    let mut names: std::collections::BTreeSet<String> = config.runners.keys().cloned().collect();
+    for job in jobs {
+        names.insert(job.cli.clone());
+    }
+
+    names
+        .into_iter()
+        .filter_map(|cli| {
+            let runner = config.runner(&cli);
+            if runner.enabled == Some(false) {
+                return None;
+            }
+            let max_parallel = runner.max_parallel;
+            let slots: Vec<Value> = (1..=max_parallel)
+                .map(|n| {
+                    let job = jobs
+                        .iter()
+                        .find(|j| {
+                            j.cli == cli && j.status == JobStatus::Running && j.slot == Some(n)
+                        })
+                        .map(|j| {
+                            let title = titles
+                                .get(j.card_id.as_str())
+                                .copied()
+                                .unwrap_or(&j.card_id);
+                            json!({
+                                "id": j.id,
+                                "card_id": j.card_id,
+                                "title": title,
+                                "delegated_by": j.delegated_by,
+                                "started_ms": j.started_ms,
+                            })
+                        });
+                    json!({ "slot": n, "job": job })
+                })
+                .collect();
+
+            let mut queued_jobs: Vec<&pitcrew_core::Job> = jobs
+                .iter()
+                .filter(|j| {
+                    j.cli == cli && matches!(j.status, JobStatus::Queued | JobStatus::Paused)
+                })
+                .collect();
+            queued_jobs.sort_by_key(|j| (j.created_ms, j.id));
+            let queued: Vec<Value> = queued_jobs
+                .into_iter()
+                .map(|j| {
+                    let title = titles
+                        .get(j.card_id.as_str())
+                        .copied()
+                        .unwrap_or(&j.card_id);
+                    json!({
+                        "id": j.id,
+                        "card_id": j.card_id,
+                        "title": title,
+                    })
+                })
+                .collect();
+
+            Some(json!({
+                "cli": cli,
+                "max_parallel": max_parallel,
+                "slots": slots,
+                "queued": queued,
+            }))
+        })
+        .collect()
+}
+
 /// Everything the page shows, read fresh.
 fn read(repo: &Repo) -> anyhow::Result<Value> {
     let home = repo.root().join(".pitcrew");
     let db = home.join("pitcrew.db");
-    let (jobs, ledger, queued, windows) = if db.exists() {
+    let (raw_jobs, ledger, queued, windows) = if db.exists() {
         let store = Store::open(&db)?;
         (
             store.list(&JobFilter::default())?,
@@ -391,9 +467,9 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
-    let cards = cards(&home.join("brain/cards"), &jobs, &queued);
-    let waiting: Vec<Ulid> = inbox::waiting(&jobs).iter().map(|j| j.id).collect();
-    let jobs: Vec<Value> = jobs
+    let cards = cards(&home.join("brain/cards"), &raw_jobs, &queued);
+    let waiting: Vec<Ulid> = inbox::waiting(&raw_jobs).iter().map(|j| j.id).collect();
+    let jobs: Vec<Value> = raw_jobs
         .iter()
         .map(|j| {
             let note = j.summary.as_deref().and_then(|s| s.lines().next());
@@ -401,6 +477,7 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
                 "id": j.id, "card_id": j.card_id, "cli": j.cli, "attempt": j.attempt,
                 "status": JobStatus::as_str(j.status), "risk": j.risk,
                 "risk_reasons": j.risk_reasons, "note": note,
+                "slot": j.slot, "started_ms": j.started_ms, "delegated_by": j.delegated_by,
                 "waiting": waiting.contains(&j.id),
                 "can_undo": j.status == JobStatus::Merged
                     && j.merged_commit.is_some()
@@ -414,8 +491,10 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         Ok(text) => Config::from_toml(&text)?.config,
         Err(_) => Config::default(),
     };
+    let terminals = terminals(&config, &raw_jobs, &cards);
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
+        "terminals": terminals,
         "jobs": jobs,
         "cards": cards,
         "stats": summarize(&ledger),

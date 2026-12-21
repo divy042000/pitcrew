@@ -351,3 +351,65 @@ async fn the_state_carries_what_each_cli_has_used() {
     assert_eq!(day[0]["attempts"], 1);
     assert!(value["usage"]["windows"].is_array());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn terminals_show_running_slots_and_queued_jobs() {
+    let (dir, jobs) = project("", vec![writer("codex")]);
+    let mut c1 = card("T-1", "git cat-file -e HEAD:out.txt");
+    c1.title = "First task".into();
+    let mut c2 = card("T-2", "git cat-file -e HEAD:out.txt");
+    c2.title = "Second task".into();
+    let mut c3 = card("T-3", "git cat-file -e HEAD:out.txt");
+    c3.title = "Third task".into();
+    jobs.create_card(&c1).unwrap();
+    jobs.create_card(&c2).unwrap();
+    jobs.create_card(&c3).unwrap();
+
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+
+    let mut j1 = pitcrew_core::Job::new("T-1", "codex", 1);
+    j1.status = pitcrew_core::JobStatus::Running;
+    j1.slot = Some(1);
+    j1.started_ms = Some(1_700_000_000_000);
+    j1.delegated_by = Some("claude".into());
+    store.insert(&j1).unwrap();
+
+    let mut j2 = pitcrew_core::Job::new("T-2", "codex", 1);
+    j2.status = pitcrew_core::JobStatus::Running;
+    j2.slot = Some(2);
+    j2.started_ms = Some(1_700_000_010_000);
+    store.insert(&j2).unwrap();
+
+    let j3 = pitcrew_core::Job::new("T-3", "codex", 1);
+    store.insert(&j3).unwrap();
+
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK);
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+
+    let terminals = state["terminals"].as_array().unwrap();
+    assert_eq!(terminals.len(), 1);
+    let codex = &terminals[0];
+    assert_eq!(codex["cli"], "codex");
+    assert_eq!(codex["max_parallel"], 2);
+
+    let slots = codex["slots"].as_array().unwrap();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0]["slot"], 1);
+    assert_eq!(slots[0]["job"]["card_id"], "T-1");
+    assert_eq!(slots[0]["job"]["title"], "First task");
+    assert_eq!(slots[0]["job"]["delegated_by"], "claude");
+    assert_eq!(slots[0]["job"]["started_ms"], 1_700_000_000_000_u64);
+
+    assert_eq!(slots[1]["slot"], 2);
+    assert_eq!(slots[1]["job"]["card_id"], "T-2");
+    assert_eq!(slots[1]["job"]["title"], "Second task");
+
+    let queued = codex["queued"].as_array().unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["card_id"], "T-3");
+    assert_eq!(queued[0]["title"], "Third task");
+
+    let page = get(dir.path(), "/?token=secret", "127.0.0.1:4000").await.1;
+    assert!(page.contains("<h2>Terminals</h2>"));
+}
