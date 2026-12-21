@@ -4,84 +4,1213 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pitcrew</title>
 <style>
-  body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; }
-  h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
-  h3 { font-size: .95rem; margin: 1rem 0 .3rem; }
-  .terminal-queued { opacity: .8; margin: .3rem 0 .8rem; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border-bottom: 1px solid #8884; padding: .3rem .6rem; text-align: left; vertical-align: top; }
-  #state { opacity: .7; }
-  #map svg { max-width: 100%; height: auto; } #map text { font-size: 11px; fill: currentColor; }
-  #map rect { stroke: #8886; } #map line { stroke: #8888; }
-  .s-new rect { fill: #8883; } .s-queued rect, .s-running rect, .s-paused rect { fill: #4a90d955; }
-  .s-succeeded rect, .s-approved rect { fill: #e5a50a55; } .s-merged rect { fill: #2e9e5b66; }
-  .s-failed rect, .s-rejected rect, .s-cancelled rect { fill: #d9453d55; }
-  #diff { overflow: auto; max-height: 28rem; border: 1px solid #8884; padding: .5rem; font: 12px/1.4 ui-monospace, monospace; white-space: pre; }
-  #diff .add { background: #2e9e5b33; } #diff .del { background: #d9453d33; } #diff .hunk { color: #4a90d9; } #diff .meta { opacity: .6; }
-  @media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } }
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-subtle: #f1f3f6;
+    --surface-hover: #eaedf2;
+    --text: #1a1f29;
+    --text-muted: #525d6d;
+    --text-subtle: #6b7688;
+    --border: #dfe3ea;
+    --border-strong: #c5ccd8;
+
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --accent-text: #1d4ed8;
+
+    --ok: #15803d;
+    --ok-bg: #ecfdf3;
+    --ok-border: #bbf7d0;
+
+    --warn: #b45309;
+    --warn-bg: #fffbeb;
+    --warn-border: #fde68a;
+
+    --err: #b91c1c;
+    --err-bg: #fef2f2;
+    --err-border: #fecaca;
+
+    --info: #1d4ed8;
+    --info-bg: #eff6ff;
+    --info-border: #bfdbfe;
+
+    --neutral-bg: #f1f3f6;
+    --neutral-border: #dfe3ea;
+    --neutral-text: #475467;
+
+    --diff-add-bg: #e6f6ec;
+    --diff-add-text: #14532d;
+    --diff-del-bg: #fdecec;
+    --diff-del-text: #7f1d1d;
+    --diff-hunk: #1d4ed8;
+
+    --focus-ring: #2563eb;
+    --backdrop: rgba(15, 23, 42, 0.35);
+
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+    --shadow-panel: -8px 0 32px rgba(16, 24, 40, 0.14);
+
+    --sp-1: 0.25rem;
+    --sp-2: 0.5rem;
+    --sp-3: 0.75rem;
+    --sp-4: 1rem;
+    --sp-5: 1.5rem;
+    --sp-6: 2rem;
+
+    --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1116;
+      --surface: #161b22;
+      --surface-subtle: #1c222b;
+      --surface-hover: #252d39;
+      --text: #e6edf3;
+      --text-muted: #9aa6b5;
+      --text-subtle: #7f8c9d;
+      --border: #2a313c;
+      --border-strong: #3d4654;
+
+      --accent: #60a5fa;
+      --accent-soft: #17253a;
+      --accent-border: #1e3a5f;
+      --accent-text: #93c5fd;
+
+      --ok: #4ade80;
+      --ok-bg: #12261a;
+      --ok-border: #1d462d;
+
+      --warn: #fbbf24;
+      --warn-bg: #2b2110;
+      --warn-border: #523b14;
+
+      --err: #f87171;
+      --err-bg: #2d1617;
+      --err-border: #5c2325;
+
+      --info: #60a5fa;
+      --info-bg: #142238;
+      --info-border: #243b5e;
+
+      --neutral-bg: #212731;
+      --neutral-border: #323a46;
+      --neutral-text: #c2cad6;
+
+      --diff-add-bg: #122d1d;
+      --diff-add-text: #bbf7d0;
+      --diff-del-bg: #35181a;
+      --diff-del-text: #fecaca;
+      --diff-hunk: #93c5fd;
+
+      --focus-ring: #60a5fa;
+      --backdrop: rgba(0, 0, 0, 0.58);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --shadow-panel: -8px 0 32px rgba(0, 0, 0, 0.5);
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+
+  /* Header & Tabs */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-3);
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-3);
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  h2 {
+    margin: 0 0 var(--sp-3);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  h3 {
+    margin: 0 0 var(--sp-2);
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  p { margin: 0 0 var(--sp-3); }
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.05em 0.35em;
+  }
+
+  .tabs {
+    display: flex;
+    gap: var(--sp-1);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: var(--sp-5);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-weight: 500;
+    white-space: nowrap;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+    transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+  }
+  .tab:hover {
+    color: var(--text);
+    background: var(--surface-subtle);
+  }
+  .tab[aria-current="page"] {
+    color: var(--accent-text);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+  .tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.3rem;
+    height: 1.25rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 650;
+    background: var(--warn-bg);
+    color: var(--warn);
+    border: 1px solid var(--warn-border);
+  }
+
+  /* Focus styles */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Buttons & Inputs */
+  button {
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.38rem 0.75rem;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  }
+  button:hover:not(:disabled) { background: var(--surface-hover); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.btn-primary {
+    background: var(--ok);
+    border-color: var(--ok);
+    color: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    button.btn-primary { color: #052e16; font-weight: 600; }
+  }
+  button.btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--ok); }
+  button.btn-danger {
+    color: var(--err);
+    border-color: var(--err-border);
+    background: var(--err-bg);
+  }
+  button.btn-danger:hover:not(:disabled) { opacity: 0.88; background: var(--err-bg); }
+  button.btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+  }
+  button.btn-ghost:hover:not(:disabled) { background: var(--surface-subtle); color: var(--text); }
+  button.btn-sm { padding: 0.24rem 0.58rem; font-size: 0.8rem; }
+
+  input[type="text"],
+  input[type="search"],
+  select,
+  textarea {
+    font: inherit;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.4rem 0.6rem;
+  }
+  textarea {
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  /* Feedback banner */
+  .note-banner {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-2) var(--sp-3);
+    margin-bottom: var(--sp-4);
+    font-size: 0.88rem;
+    color: var(--text);
+    word-break: break-word;
+  }
+
+  /* View sections */
+  .section {
+    margin-bottom: var(--sp-6);
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-3);
+    flex-wrap: wrap;
+  }
+  .section-head h2 { margin: 0; }
+  .muted { color: var(--text-muted); }
+  .subtle { color: var(--text-subtle); }
+  .mono { font-family: var(--font-mono); font-size: 0.85em; }
+  .empty {
+    background: var(--surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: var(--sp-5) var(--sp-4);
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  /* Badges (always text + colour) */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.14rem 0.52rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.3;
+    border: 1px solid var(--neutral-border);
+    background: var(--neutral-bg);
+    color: var(--neutral-text);
+    white-space: nowrap;
+  }
+  .badge-ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
+  .badge-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn); }
+  .badge-err { background: var(--err-bg); border-color: var(--err-border); color: var(--err); }
+  .badge-info { background: var(--info-bg); border-color: var(--info-border); color: var(--info); }
+
+  /* NOW: Summary strip */
+  .summary-row {
+    display: flex;
+    align-items: stretch;
+    gap: var(--sp-4);
+    margin-bottom: var(--sp-6);
+    flex-wrap: wrap;
+  }
+  .tiles {
+    flex: 1 1 30rem;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+  .tile {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--sp-3) var(--sp-4);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--sp-1);
+    min-width: 0;
+  }
+  .tile-label {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+  .tile-value {
+    font-size: 1.45rem;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+  }
+  .tile-highlight {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+  }
+  .tile-highlight .tile-label,
+  .tile-highlight .tile-value { color: var(--warn); }
+
+  .control-box {
+    flex: 0 1 16rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--sp-3) var(--sp-4);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: var(--sp-2);
+  }
+  .status-line {
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin: 0;
+  }
+
+  /* NOW: Needs you cards */
+  .needs-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+  }
+  .need-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--warn);
+    border-radius: var(--radius-md);
+    padding: var(--sp-4);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .need-card.risk-high { border-left-color: var(--err); }
+  .need-card.risk-low { border-left-color: var(--ok); }
+  .need-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    flex-wrap: wrap;
+  }
+  .need-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    word-break: break-word;
+  }
+  .need-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2) var(--sp-3);
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    margin-top: var(--sp-1);
+  }
+  .risk-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: 0.84rem;
+  }
+  .need-goal {
+    margin: 0;
+    font-size: 0.92rem;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .checks-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+  }
+  .check-item {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    font-size: 0.82rem;
+    padding: var(--sp-1) var(--sp-2);
+    background: var(--surface-subtle);
+    border-radius: var(--radius-sm);
+    flex-wrap: wrap;
+  }
+  .check-cmd {
+    font-family: var(--font-mono);
+    word-break: break-all;
+    color: var(--text);
+  }
+  .diffstat {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
+  .report-text {
+    margin: 0;
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-x: auto;
+  }
+  details summary {
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--accent-text);
+    user-select: none;
+    padding: 0.15rem 0;
+  }
+  details > .report-text,
+  details > pre {
+    margin-top: var(--sp-2);
+  }
+  .need-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    padding-top: var(--sp-1);
+    border-top: 1px solid var(--border);
+  }
+
+  /* NOW: Terminals */
+  .terminals-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+    gap: var(--sp-3);
+  }
+  .terminal-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--sp-3) var(--sp-4);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .terminal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: var(--sp-2);
+  }
+  .terminal-head h3 { margin: 0; }
+  .slot-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .slot-row {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    font-size: 0.82rem;
+    padding: var(--sp-1) var(--sp-2);
+    background: var(--surface-subtle);
+    border-radius: var(--radius-sm);
+    flex-wrap: wrap;
+  }
+  .slot-row.slot-busy {
+    background: var(--info-bg);
+    border: 1px solid var(--info-border);
+  }
+  .slot-num {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-subtle);
+    flex-shrink: 0;
+  }
+  .slot-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-word;
+  }
+  .slot-meta {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+  .terminal-queued {
+    margin: var(--sp-1) 0 0;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    word-break: break-word;
+  }
+
+  /* NOW: Recent activity */
+  .activity-list {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  .activity-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2) var(--sp-3);
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.86rem;
+    flex-wrap: wrap;
+  }
+  .activity-row:last-child { border-bottom: none; }
+  .activity-time {
+    font-size: 0.78rem;
+    color: var(--text-subtle);
+    font-variant-numeric: tabular-nums;
+    min-width: 4.5rem;
+    flex-shrink: 0;
+  }
+  .activity-title {
+    font-weight: 500;
+    min-width: 0;
+    word-break: break-word;
+  }
+  .activity-worker {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .activity-detail {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    flex: 1 1 8rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .activity-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    margin-left: auto;
+  }
+
+  /* Panel / Card containers & Tables */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--sp-4);
+    box-shadow: var(--shadow-sm);
+  }
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.86rem;
+  }
+  th, td {
+    border-bottom: 1px solid var(--border);
+    padding: var(--sp-2) var(--sp-3);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--surface-subtle);
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+  td .row-actions {
+    display: inline-flex;
+    gap: var(--sp-1);
+    flex-wrap: wrap;
+  }
+
+  /* WORK: Filters & Build map */
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+  .filters input[type="search"] {
+    min-width: 14rem;
+    flex: 1 1 14rem;
+  }
+  .map-holder {
+    overflow-x: auto;
+  }
+  #map svg {
+    max-width: 100%;
+    height: auto;
+    display: block;
+  }
+  #map text {
+    font-size: 11px;
+    font-family: var(--font-sans);
+    fill: var(--text);
+  }
+  #map rect { stroke: var(--border-strong); }
+  #map line { stroke: var(--border-strong); stroke-width: 1.2; }
+  .s-new rect { fill: var(--neutral-bg); }
+  .s-queued rect, .s-running rect, .s-paused rect { fill: var(--info-bg); stroke: var(--info); }
+  .s-succeeded rect, .s-approved rect { fill: var(--warn-bg); stroke: var(--warn); }
+  .s-merged rect { fill: var(--ok-bg); stroke: var(--ok); }
+  .s-failed rect, .s-rejected rect, .s-cancelled rect { fill: var(--err-bg); stroke: var(--err); }
+  .s-undone rect { fill: var(--neutral-bg); stroke: var(--border-strong); }
+
+  /* INSIGHTS: Usage windows */
+  .windows-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: var(--sp-3);
+  }
+  .window-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--sp-4);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+  .window-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .window-cli { font-weight: 650; }
+  .window-reset { font-size: 0.78rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .window-nums { font-size: 0.86rem; color: var(--text); font-variant-numeric: tabular-nums; }
+  .progress-track {
+    height: 8px;
+    width: 100%;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    transition: width 0.2s ease;
+  }
+  .progress-fill.near { background: var(--warn); }
+  .progress-fill.full { background: var(--err); }
+
+  /* SETUP: Forms & Previews */
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-1);
+    margin-bottom: var(--sp-3);
+  }
+  .form-field label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .form-field input[type="text"] {
+    max-width: 22rem;
+  }
+  .form-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+    margin-top: var(--sp-2);
+  }
+  .preview-box {
+    margin-top: var(--sp-3);
+    padding: var(--sp-3);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .preview-box pre,
+  #skills pre {
+    margin: var(--sp-2) 0 0;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 20rem;
+    overflow: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-2) var(--sp-3);
+  }
+  .org-details {
+    margin-top: var(--sp-4);
+    border-top: 1px solid var(--border);
+    padding-top: var(--sp-3);
+  }
+
+  /* Review side panel */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--backdrop);
+    z-index: 40;
+  }
+  .review-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(46rem, 100vw);
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-panel);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+  }
+  .review-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border);
+  }
+  .review-title {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 650;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #diff {
+    flex: 1 1 auto;
+    margin: 0;
+    padding: var(--sp-3);
+    overflow: auto;
+    font: 12px/1.45 var(--font-mono);
+    white-space: pre;
+    background: var(--bg);
+    color: var(--text);
+  }
+  #diff .add { background: var(--diff-add-bg); color: var(--diff-add-text); }
+  #diff .del { background: var(--diff-del-bg); color: var(--diff-del-text); }
+  #diff .hunk { color: var(--diff-hunk); font-weight: 600; }
+  #diff .meta { opacity: 0.65; }
+  #diff .cut { margin-top: var(--sp-2); color: var(--text-muted); font-style: italic; }
+
+  /* Responsive layout down to 380 px */
+  @media (max-width: 820px) {
+    .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .control-box { flex: 1 1 100%; flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  }
+  @media (max-width: 520px) {
+    .app { padding: var(--sp-3) var(--sp-3) var(--sp-5); }
+    .tiles { grid-template-columns: 1fr; }
+    .tile { flex-direction: row; align-items: center; }
+    .tab { padding: var(--sp-2) var(--sp-3); font-size: 0.88rem; }
+    .need-card { padding: var(--sp-3); }
+    .activity-row { padding: var(--sp-2) var(--sp-3); }
+    .activity-detail { flex-basis: 100%; white-space: normal; }
+    .activity-actions { margin-left: 0; }
+    .terminals-grid, .windows-grid { grid-template-columns: 1fr; }
+    .filters input[type="search"] { min-width: 0; width: 100%; }
+    .review-panel { width: 100vw; border-left: none; }
+  }
 </style>
-<h1>pitcrew</h1>
-<p><span id="state">loading…</span> <button id="pause" hidden></button> <button id="notify" hidden>Notify me</button> <span id="note"></span></p>
-<h2>Waiting for you</h2><table id="inbox"></table>
-<h2 id="reviewh" hidden>Review</h2>
-<div id="review" hidden><p><span id="reviewtitle"></span> <button id="reviewclose">Close</button></p><pre id="diff"></pre></div>
-<h2>Build map</h2><div id="map"></div>
-<h2>Terminals</h2><div id="terminals"></div>
-<h2>Jobs</h2><table id="jobs"></table>
-<h2>Usage</h2><table id="usage"></table><p></p><table id="usage24"></table>
-<h2>Workers</h2><table id="stats"></table>
-<h2>Skills</h2><table id="skills"></table>
-<h3>Add skill</h3>
-<p><label>Name <input id="skillname" type="text" placeholder="my-skill"></label></p>
-<p><textarea id="skilltext" rows="12" cols="80" spellcheck="false" placeholder="---&#10;name: my-skill&#10;description: Short description&#10;---&#10;# Instructions"></textarea></p>
-<p><button id="skillpreview" type="button">Preview</button> <button id="skilladd" type="button" disabled>Add</button></p>
-<div id="skillpreviewbox" hidden>
-  <p id="skilltargets"></p>
-  <pre id="skillpreviewtext"></pre>
+
+<div class="app">
+  <header>
+    <div class="topbar">
+      <div class="brand">
+        <h1>pitcrew</h1>
+      </div>
+      <button id="notify" type="button" class="btn-sm" hidden>Notify me</button>
+    </div>
+    <nav class="tabs" aria-label="Dashboard views">
+      <a href="#now" class="tab" data-view="now">Now <span id="tab-waiting-count" class="tab-count" hidden>0</span></a>
+      <a href="#work" class="tab" data-view="work">Work</a>
+      <a href="#insights" class="tab" data-view="insights">Insights</a>
+      <a href="#setup" class="tab" data-view="setup">Setup</a>
+    </nav>
+    <div id="note" class="note-banner" role="status" aria-live="polite" hidden></div>
+  </header>
+
+  <main>
+    <!-- NOW view -->
+    <section id="view-now" data-view-panel="now">
+      <div class="summary-row">
+        <div id="summary-tiles" class="tiles"></div>
+        <div class="control-box">
+          <p id="state" class="status-line">loading…</p>
+          <button id="pause" type="button" hidden></button>
+        </div>
+      </div>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Needs you</h2>
+        </div>
+        <div id="needs-you" class="needs-grid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Terminals</h2>
+        </div>
+        <div id="terminals" class="terminals-grid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Recent activity</h2>
+        </div>
+        <div id="recent-activity"></div>
+      </section>
+    </section>
+
+    <!-- WORK view -->
+    <section id="view-work" data-view-panel="work" hidden>
+      <section class="section">
+        <div class="section-head">
+          <h2>Build map</h2>
+        </div>
+        <div class="card map-holder">
+          <div id="map"></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Jobs</h2>
+          <div class="filters">
+            <label for="work-status" class="subtle" hidden>Status</label>
+            <select id="work-status" aria-label="Filter jobs by status">
+              <option value="all">All statuses</option>
+              <option value="waiting">Waiting</option>
+              <option value="running">Running</option>
+              <option value="failed">Failed</option>
+              <option value="merged">Merged</option>
+              <option value="paused">Paused</option>
+            </select>
+            <input id="work-search" type="search" aria-label="Filter jobs by card id or title" placeholder="Filter by card id or title…">
+          </div>
+        </div>
+        <div class="card table-wrap" style="padding: 0;">
+          <table id="jobs"></table>
+        </div>
+      </section>
+    </section>
+
+    <!-- INSIGHTS view -->
+    <section id="view-insights" data-view-panel="insights" hidden>
+      <section class="section">
+        <div class="section-head">
+          <h2>Usage windows</h2>
+        </div>
+        <div id="usage-windows" class="windows-grid"></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Last 24 hours by worker</h2>
+        </div>
+        <div class="card table-wrap" style="padding: 0;">
+          <table id="usage24"></table>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Worker stats</h2>
+        </div>
+        <div class="card table-wrap" style="padding: 0;">
+          <table id="stats"></table>
+        </div>
+      </section>
+    </section>
+
+    <!-- SETUP view -->
+    <section id="view-setup" data-view-panel="setup" hidden>
+      <section class="section">
+        <div class="section-head">
+          <h2>Skills</h2>
+        </div>
+        <div class="card table-wrap" style="padding: 0; margin-bottom: var(--sp-4);">
+          <table id="skills"></table>
+        </div>
+        <div class="card">
+          <h3>Add skill</h3>
+          <div class="form-field">
+            <label for="skillname">Name</label>
+            <input id="skillname" type="text" placeholder="my-skill">
+          </div>
+          <div class="form-field">
+            <label for="skilltext">Skill text</label>
+            <textarea id="skilltext" rows="12" spellcheck="false" placeholder="---&#10;name: my-skill&#10;description: Short description&#10;---&#10;# Instructions"></textarea>
+          </div>
+          <div class="form-actions">
+            <button id="skillpreview" type="button">Preview</button>
+            <button id="skilladd" type="button" class="btn-primary" disabled>Add</button>
+          </div>
+          <div id="skillpreviewbox" class="preview-box" hidden>
+            <p id="skilltargets" class="muted" style="margin: 0;"></p>
+            <pre id="skillpreviewtext"></pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Organisation</h2>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table id="org"></table>
+          </div>
+          <details class="org-details">
+            <summary>Edit the organisation</summary>
+            <p class="muted" style="margin-top: var(--sp-2);">
+              Saving changes <code>pitcrew.toml</code>, which cancels the charter approval until you run
+              <code>pitcrew charter approve</code>.
+            </p>
+            <textarea id="orgjson" rows="14" spellcheck="false" aria-label="Organisation JSON"></textarea>
+            <div class="form-actions">
+              <button id="orgsave" type="button">Save</button>
+            </div>
+          </details>
+        </div>
+      </section>
+    </section>
+  </main>
 </div>
-<h2>Organisation</h2><table id="org"></table>
-<details><summary>Edit the organisation</summary>
-  <p>Saving changes <code>pitcrew.toml</code>, which cancels the charter approval until you run
-  <code>pitcrew charter approve</code>.</p>
-  <textarea id="orgjson" rows="14" cols="80" spellcheck="false"></textarea><br>
-  <button id="orgsave">Save</button>
-</details>
+
+<!-- Diff Review side panel -->
+<div id="review-backdrop" class="backdrop" hidden></div>
+<aside id="review" class="review-panel" aria-label="Diff review" hidden>
+  <div class="review-head">
+    <h2 id="reviewtitle" class="review-title">Review</h2>
+    <button id="reviewclose" type="button" class="btn-sm">Close</button>
+  </div>
+  <pre id="diff"></pre>
+</aside>
+
 <script>
 const token = new URLSearchParams(location.search).get("token");
+const VIEWS = ["now", "work", "insights", "setup"];
+let lastState = null;
+let orgDirty = false;
+let skillTargets = [];
+let seenWaiting = null;
+const openReports = new Set();
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function setNote(text) {
+  const note = document.getElementById("note");
+  note.textContent = text || "";
+  note.hidden = !text;
+}
+
+// Hash routing between the four views (#now is default).
+function activeView() {
+  const raw = location.hash.replace(/^#/, "").toLowerCase();
+  return VIEWS.includes(raw) ? raw : "now";
+}
+
+function applyRoute() {
+  const current = activeView();
+  for (const link of document.querySelectorAll(".tab[data-view]")) {
+    if (link.dataset.view === current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const panel of document.querySelectorAll("[data-view-panel]")) {
+    panel.hidden = panel.dataset.viewPanel !== current;
+  }
+}
+
+window.addEventListener("hashchange", applyRoute);
+applyRoute();
+
+function makeBadge(text, tone) {
+  return el("span", tone ? "badge badge-" + tone : "badge", text);
+}
+
+function riskBadge(risk) {
+  const label = String(risk || "low").toLowerCase();
+  const tone = label === "high" ? "err" : label === "medium" ? "warn" : label === "low" ? "ok" : "";
+  return makeBadge("risk: " + label, tone);
+}
+
+function statusBadge(job) {
+  const label = job.undone ? "merged, undone" : String(job.status || "unknown");
+  let tone = "";
+  if (job.undone) tone = "";
+  else if (label === "merged") tone = "ok";
+  else if (label === "failed" || label === "rejected" || label === "cancelled") tone = "err";
+  else if (label === "paused" || label === "succeeded" || label === "approved") tone = "warn";
+  else if (label === "running" || label === "queued") tone = "info";
+  return makeBadge(label, tone);
+}
+
+function formatNum(value) {
+  if (value === null || value === undefined) return "—";
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toLocaleString() : String(value);
+}
+
+function formatTimeAgo(ms) {
+  if (ms === null || ms === undefined) return "—";
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 10) return "just now";
+  if (sec < 60) return sec + "s ago";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + "m ago";
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return hr + "h ago";
+  const days = Math.floor(hr / 24);
+  return days + "d ago";
+}
+
+function minutes(m) {
+  const total = Math.max(0, Math.floor(Number(m) || 0));
+  return Math.floor(total / 60) + "h " + String(total % 60).padStart(2, "0") + "m";
+}
+
+function sortJobsNewestFirst(jobs) {
+  return jobs.slice().sort((a, b) => {
+    const ta = a.ended_ms ?? a.started_ms ?? 0;
+    const tb = b.ended_ms ?? b.started_ms ?? 0;
+    if (tb !== ta) return tb - ta;
+    const ia = String(a.id ?? "");
+    const ib = String(b.id ?? "");
+    if (ib > ia) return 1;
+    if (ib < ia) return -1;
+    return 0;
+  });
+}
+
 function table(id, heads, rows) {
   const t = document.getElementById(id);
   t.textContent = "";
-  if (!rows.length) { t.insertRow().insertCell().textContent = "nothing yet"; return; }
-  const head = t.insertRow();
-  for (const h of heads) head.appendChild(document.createElement("th")).textContent = h;
+  if (!rows.length) {
+    const cell = t.insertRow().insertCell();
+    cell.colSpan = Math.max(1, heads.length);
+    cell.className = "muted";
+    cell.textContent = "nothing yet";
+    return;
+  }
+  const thead = document.createElement("thead");
+  const head = thead.insertRow();
+  for (const h of heads) head.appendChild(el("th", "", h));
+  t.appendChild(thead);
+  const tbody = document.createElement("tbody");
   // textContent only: card text and summaries come from models.
   for (const row of rows) {
-    const tr = t.insertRow();
+    const tr = tbody.insertRow();
     for (const v of row) {
       const cell = tr.insertCell();
       if (v && typeof v === "object" && v.buttons) {
+        const wrap = el("div", "row-actions");
         for (const b of v.buttons) {
-          const button = cell.appendChild(document.createElement("button"));
-          button.textContent = b.label;
+          const button = el("button", b.className ? "btn-sm " + b.className : "btn-sm", b.label);
+          button.type = "button";
           button.onclick = b.run;
+          wrap.appendChild(button);
         }
-      } else if (v instanceof Node) cell.appendChild(v);
-      else cell.textContent = v ?? "-";
+        cell.appendChild(wrap);
+      } else if (v instanceof Node) {
+        cell.appendChild(v);
+      } else {
+        cell.textContent = v ?? "—";
+      }
     }
   }
+  t.appendChild(tbody);
 }
+
 // Every change goes through a POST with the token in a header.
 async function post(path, body) {
-  const note = document.getElementById("note");
   const res = await fetch(path, {
     method: "POST",
     headers: { "x-pitcrew-token": token, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  note.textContent = res.ok ? "" : await res.text();
+  setNote(res.ok ? "" : await res.text());
   refresh();
   return res.ok;
 }
+
 function decide(job, action) {
   return () => {
     if (action === "reject") {
@@ -89,27 +1218,321 @@ function decide(job, action) {
       if (reason === null) return;
       return post("/api/decide", { job_id: job, action, reason });
     }
-    if (confirm("Merge this change into your branch?")) return post("/api/decide", { job_id: job, action });
+    if (confirm("Merge this change into your branch?")) {
+      return post("/api/decide", { job_id: job, action });
+    }
   };
 }
+
+function undo(job) {
+  return () => {
+    if (confirm("Take this merged change back out with a new commit?")) {
+      return post("/api/decide", { job_id: job, action: "undo" });
+    }
+  };
+}
+
+// Review side panel with diff colouring. Lines are text, never markup.
+async function showDiff(job, title) {
+  const res = await fetch("/api/diff?job=" + encodeURIComponent(job), {
+    headers: { "x-pitcrew-token": token },
+  });
+  if (!res.ok) {
+    setNote(await res.text());
+    return;
+  }
+  const body = await res.json();
+  const pre = document.getElementById("diff");
+  pre.textContent = "";
+  for (const line of body.diff.split("\n")) {
+    const div = pre.appendChild(document.createElement("div"));
+    div.textContent = line || " ";
+    if (
+      line.startsWith("+++") ||
+      line.startsWith("---") ||
+      line.startsWith("diff ") ||
+      line.startsWith("index ")
+    ) div.className = "meta";
+    else if (line.startsWith("@@")) div.className = "hunk";
+    else if (line.startsWith("+")) div.className = "add";
+    else if (line.startsWith("-")) div.className = "del";
+  }
+  if (body.truncated) {
+    pre.appendChild(
+      el("div", "cut", "… the diff was cut here; read the rest with `pitcrew` or git.")
+    );
+  }
+  document.getElementById("reviewtitle").textContent = title;
+  document.getElementById("review-backdrop").hidden = false;
+  document.getElementById("review").hidden = false;
+  document.getElementById("reviewclose").focus();
+}
+
+function closeReview() {
+  document.getElementById("review-backdrop").hidden = true;
+  document.getElementById("review").hidden = true;
+}
+
+document.getElementById("reviewclose").onclick = closeReview;
+document.getElementById("review-backdrop").onclick = closeReview;
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !document.getElementById("review").hidden) closeReview();
+});
+
+// A tab title and, if allowed, a desktop notice when something new waits for you.
+function announce(waiting) {
+  document.title = waiting.length ? `(${waiting.length}) pitcrew` : "pitcrew";
+  const tabCount = document.getElementById("tab-waiting-count");
+  tabCount.textContent = String(waiting.length);
+  tabCount.hidden = waiting.length === 0;
+  if (seenWaiting !== null && "Notification" in window && Notification.permission === "granted") {
+    for (const j of waiting.filter(j => !seenWaiting.has(j.id))) {
+      new Notification("pitcrew: a change is waiting", { body: j.card_id + " by " + j.cli });
+    }
+  }
+  seenWaiting = new Set(waiting.map(j => j.id));
+}
+
+const notify = document.getElementById("notify");
+if ("Notification" in window && Notification.permission === "default") {
+  notify.hidden = false;
+  notify.onclick = async () => {
+    await Notification.requestPermission();
+    notify.hidden = true;
+  };
+}
+
+// NOW (1): Summary strip
+function renderSummary(summary) {
+  const holder = document.getElementById("summary-tiles");
+  holder.textContent = "";
+  const s = summary || {};
+  const waiting = s.waiting ?? 0;
+  const items = [
+    { label: "Waiting for you", value: String(waiting), highlight: waiting > 0 },
+    { label: "Running", value: (s.running ?? 0) + " / " + (s.slots_total ?? 0), highlight: false },
+    { label: "Failed", value: String(s.failed ?? 0), highlight: false },
+    { label: "Paused", value: String(s.paused ?? 0), highlight: false },
+    { label: "Merged in 24 h", value: String(s.merged_24h ?? 0), highlight: false },
+  ];
+  for (const item of items) {
+    const tile = el("div", item.highlight ? "tile tile-highlight" : "tile");
+    tile.appendChild(el("div", "tile-label", item.label));
+    tile.appendChild(el("div", "tile-value", item.value));
+    holder.appendChild(tile);
+  }
+}
+
+// NOW (2): Needs you cards
+function renderNeedsYou(waiting) {
+  const holder = document.getElementById("needs-you");
+  holder.textContent = "";
+  if (!waiting.length) {
+    holder.appendChild(el("div", "empty", "Nothing needs you right now."));
+    return;
+  }
+  for (const j of waiting) {
+    const risk = String(j.risk || "low").toLowerCase();
+    const card = el("article", "need-card risk-" + risk);
+
+    const header = el("div", "need-header");
+    const titleWrap = el("div");
+    titleWrap.style.minWidth = "0";
+    titleWrap.appendChild(el("h3", "need-title", j.title || j.card_id));
+    const meta = el("div", "need-meta");
+    meta.appendChild(el("span", "mono", j.card_id));
+    meta.appendChild(el("span", "", "Worker: " + j.cli));
+    meta.appendChild(el("span", "", "Attempt " + j.attempt));
+    titleWrap.appendChild(meta);
+    header.appendChild(titleWrap);
+
+    if (j.diffstat) {
+      const files = j.diffstat.files ?? 0;
+      const ins = j.diffstat.insertions ?? 0;
+      const del = j.diffstat.deletions ?? 0;
+      const fileWord = files === 1 ? "file" : "files";
+      header.appendChild(el("span", "diffstat", files + " " + fileWord + " +" + ins + " -" + del));
+    }
+    card.appendChild(header);
+
+    const riskRow = el("div", "risk-row");
+    riskRow.appendChild(riskBadge(risk));
+    if (j.risk_reasons && j.risk_reasons.length) {
+      riskRow.appendChild(el("span", "muted", j.risk_reasons.join("; ")));
+    }
+    card.appendChild(riskRow);
+
+    if (j.goal) {
+      card.appendChild(el("p", "need-goal", j.goal));
+    }
+
+    if (j.checks && j.checks.length) {
+      const ul = el("ul", "checks-list");
+      for (const c of j.checks) {
+        const li = el("li", "check-item");
+        const passed = c.exit === 0;
+        const label = passed ? "passed" : "failed (exit " + c.exit + ")";
+        li.appendChild(makeBadge(label, passed ? "ok" : "err"));
+        li.appendChild(el("span", "check-cmd", c.cmd));
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    if (j.report) {
+      const lines = j.report.split("\n");
+      const isLong = j.report.length > 260 || lines.length > 5;
+      if (isLong) {
+        const details = el("details");
+        if (openReports.has(j.id)) details.open = true;
+        details.addEventListener("toggle", () => {
+          if (details.open) openReports.add(j.id);
+          else openReports.delete(j.id);
+        });
+        details.appendChild(el("summary", "", "Worker report (" + lines.length + " lines)"));
+        details.appendChild(el("pre", "report-text", j.report));
+        card.appendChild(details);
+      } else {
+        card.appendChild(el("pre", "report-text", j.report));
+      }
+    }
+
+    const actions = el("div", "need-actions");
+    const reviewBtn = el("button", "", "Review");
+    reviewBtn.type = "button";
+    reviewBtn.onclick = () => showDiff(j.id, j.card_id + " by " + j.cli);
+    const mergeBtn = el("button", "btn-primary", "Merge");
+    mergeBtn.type = "button";
+    mergeBtn.onclick = decide(j.id, "apply");
+    const rejectBtn = el("button", "btn-danger", "Reject");
+    rejectBtn.type = "button";
+    rejectBtn.onclick = decide(j.id, "reject");
+    actions.append(reviewBtn, mergeBtn, rejectBtn);
+    card.appendChild(actions);
+
+    holder.appendChild(card);
+  }
+}
+
+// NOW (3): Terminals
+function renderTerminals(terminals) {
+  const holder = document.getElementById("terminals");
+  holder.textContent = "";
+  if (!terminals || !terminals.length) {
+    holder.appendChild(el("div", "empty", "nothing yet"));
+    return;
+  }
+  for (const t of terminals) {
+    const card = holder.appendChild(el("div", "terminal-card"));
+    const running = t.slots.filter(s => s.job).length;
+    const head = el("div", "terminal-head");
+    head.appendChild(el("h3", "", t.cli));
+    head.appendChild(makeBadge(running + "/" + t.max_parallel + " active", running > 0 ? "info" : ""));
+    card.appendChild(head);
+
+    const list = el("div", "slot-list");
+    for (const s of t.slots) {
+      const row = el("div", s.job ? "slot-row slot-busy" : "slot-row");
+      row.appendChild(el("span", "slot-num", "#" + s.slot));
+      if (s.job) {
+        const j = s.job;
+        const elapsed = j.started_ms != null
+          ? Math.max(0, Math.floor((Date.now() - j.started_ms) / 1000)) + " s"
+          : "—";
+        const main = el("span", "slot-main");
+        main.appendChild(el("strong", "mono", j.card_id));
+        main.appendChild(document.createTextNode(" " + (j.title || "")));
+        row.appendChild(main);
+        row.appendChild(el("span", "slot-meta", "asked by " + (j.delegated_by ?? "unknown") + " · running " + elapsed));
+      } else {
+        row.appendChild(el("span", "slot-meta", "idle"));
+      }
+      list.appendChild(row);
+    }
+    card.appendChild(list);
+
+    if (t.queued && t.queued.length) {
+      const q = el(
+        "p",
+        "terminal-queued",
+        "Queued: " + t.queued.map(c => c.card_id + " " + c.title).join(", ")
+      );
+      card.appendChild(q);
+    }
+  }
+}
+
+// NOW (4): Recent activity (latest 15 non-waiting jobs, newest first)
+function renderRecentActivity(jobs) {
+  const holder = document.getElementById("recent-activity");
+  holder.textContent = "";
+  const recent = sortJobsNewestFirst(jobs.filter(j => !j.waiting)).slice(0, 15);
+  if (!recent.length) {
+    holder.appendChild(el("div", "empty", "nothing yet"));
+    return;
+  }
+  const list = el("div", "activity-list");
+  for (const j of recent) {
+    const row = el("div", "activity-row");
+    row.appendChild(el("span", "activity-time", formatTimeAgo(j.ended_ms ?? j.started_ms)));
+    row.appendChild(el("span", "activity-title", j.title || j.card_id));
+    row.appendChild(el("span", "activity-worker", j.cli));
+    row.appendChild(statusBadge(j));
+
+    let detailText = "";
+    if (j.status === "paused" && j.resume_at_ms != null) {
+      const mins = Math.max(0, Math.ceil((j.resume_at_ms - Date.now()) / 60000));
+      detailText = "resumes in " + mins + " min";
+    } else if (j.status === "failed" && j.note) {
+      detailText = String(j.note).split("\n")[0];
+    }
+    if (detailText) row.appendChild(el("span", "activity-detail", detailText));
+
+    const actions = el("span", "activity-actions");
+    if (j.has_diff) {
+      const diffBtn = el("button", "btn-sm", "Diff");
+      diffBtn.type = "button";
+      diffBtn.onclick = () => showDiff(j.id, j.card_id + " by " + j.cli);
+      actions.appendChild(diffBtn);
+    }
+    if (j.can_undo) {
+      const undoBtn = el("button", "btn-sm", "Undo");
+      undoBtn.type = "button";
+      undoBtn.onclick = undo(j.id);
+      actions.appendChild(undoBtn);
+    }
+    if (actions.childNodes.length) row.appendChild(actions);
+
+    list.appendChild(row);
+  }
+  holder.appendChild(list);
+}
+
+// WORK: Build map
 // Columns are epics, rows are how deep a card sits in the dependency chain.
 function drawMap(cards) {
   const holder = document.getElementById("map");
   holder.textContent = "";
-  if (!cards.length) { holder.textContent = "no cards yet"; return; }
+  if (!cards || !cards.length) {
+    holder.appendChild(el("div", "muted", "no cards yet"));
+    return;
+  }
   const byId = new Map(cards.map(c => [c.id, c]));
   const depth = new Map();
   const find = (c, seen) => {
     if (depth.has(c.id)) return depth.get(c.id);
-    if (seen.has(c.id)) return 0;          // a loop in the plan: don't follow it
+    if (seen.has(c.id)) return 0; // a loop in the plan: don't follow it
     seen.add(c.id);
-    const d = Math.max(-1, ...c.depends_on.filter(x => byId.has(x)).map(x => find(byId.get(x), seen))) + 1;
+    const d = Math.max(
+      -1,
+      ...c.depends_on.filter(x => byId.has(x)).map(x => find(byId.get(x), seen))
+    ) + 1;
     depth.set(c.id, d);
     return d;
   };
   cards.forEach(c => find(c, new Set()));
   const epics = [...new Set(cards.map(c => c.epic ?? "(no epic)"))];
-  const W = 150, H = 44, GX = 30, GY = 26, TOP = 22;
+  const W = 156, H = 46, GX = 30, GY = 26, TOP = 24;
   const rows = Math.max(...depth.values()) + 1;
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -117,19 +1540,25 @@ function drawMap(cards) {
   const slot = new Map();
   epics.forEach((e, i) => {
     const t = document.createElementNS(ns, "text");
-    t.setAttribute("x", i * (W + GX)); t.setAttribute("y", 12);
-    t.textContent = e; svg.appendChild(t);
+    t.setAttribute("x", i * (W + GX));
+    t.setAttribute("y", 14);
+    t.setAttribute("font-weight", "600");
+    t.textContent = e;
+    svg.appendChild(t);
   });
   for (const c of cards) {
-    const col = epics.indexOf(c.epic ?? "(no epic)"), row = depth.get(c.id);
+    const col = epics.indexOf(c.epic ?? "(no epic)");
+    const row = depth.get(c.id);
     slot.set(c.id, { x: col * (W + GX), y: TOP + row * (H + GY) });
   }
   for (const c of cards) for (const d of c.depends_on) {
     const a = slot.get(d), b = slot.get(c.id);
     if (!a) continue;
     const l = document.createElementNS(ns, "line");
-    l.setAttribute("x1", a.x + W / 2); l.setAttribute("y1", a.y + H);
-    l.setAttribute("x2", b.x + W / 2); l.setAttribute("y2", b.y);
+    l.setAttribute("x1", a.x + W / 2);
+    l.setAttribute("y1", a.y + H);
+    l.setAttribute("x2", b.x + W / 2);
+    l.setAttribute("y2", b.y);
     svg.appendChild(l);
   }
   for (const c of cards) {
@@ -137,79 +1566,127 @@ function drawMap(cards) {
     const g = document.createElementNS(ns, "g");
     g.setAttribute("class", "s-" + c.status);
     const r = document.createElementNS(ns, "rect");
-    for (const [k, v] of [["x", p.x], ["y", p.y], ["width", W], ["height", H], ["rx", 5]]) r.setAttribute(k, v);
+    for (const [k, v] of [["x", p.x], ["y", p.y], ["width", W], ["height", H], ["rx", 6]]) {
+      r.setAttribute(k, v);
+    }
     g.appendChild(r);
     const t1 = document.createElementNS(ns, "text");
-    t1.setAttribute("x", p.x + 6); t1.setAttribute("y", p.y + 17);
+    t1.setAttribute("x", p.x + 8);
+    t1.setAttribute("y", p.y + 18);
+    t1.setAttribute("font-weight", "600");
     t1.textContent = c.id + " · " + c.status;
     const t2 = document.createElementNS(ns, "text");
-    t2.setAttribute("x", p.x + 6); t2.setAttribute("y", p.y + 33);
+    t2.setAttribute("x", p.x + 8);
+    t2.setAttribute("y", p.y + 34);
     t2.textContent = c.title.length > 24 ? c.title.slice(0, 23) + "…" : c.title;
     g.append(t1, t2);
     svg.appendChild(g);
   }
   holder.appendChild(svg);
 }
-// A change is shown as git printed it. Lines are text, never markup: a diff comes from a model.
-async function showDiff(job, title) {
-  const note = document.getElementById("note");
-  const res = await fetch("/api/diff?job=" + encodeURIComponent(job), { headers: { "x-pitcrew-token": token } });
-  if (!res.ok) { note.textContent = await res.text(); return; }
-  const body = await res.json();
-  const pre = document.getElementById("diff");
-  pre.textContent = "";
-  for (const line of body.diff.split("\n")) {
-    const span = pre.appendChild(document.createElement("div"));
-    span.textContent = line || " ";
-    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ")) span.className = "meta";
-    else if (line.startsWith("@@")) span.className = "hunk";
-    else if (line.startsWith("+")) span.className = "add";
-    else if (line.startsWith("-")) span.className = "del";
-  }
-  if (body.truncated) pre.appendChild(document.createElement("div")).textContent = "… the diff was cut here; read the rest with `pitcrew` or git.";
-  document.getElementById("reviewtitle").textContent = title;
-  for (const id of ["reviewh", "review"]) document.getElementById(id).hidden = false;
-  document.getElementById("review").scrollIntoView();
-}
-document.getElementById("reviewclose").onclick = () => {
-  for (const id of ["reviewh", "review"]) document.getElementById(id).hidden = true;
-};
-function undo(job) {
-  return () => { if (confirm("Take this merged change back out with a new commit?")) return post("/api/decide", { job_id: job, action: "undo" }); };
-}
-// A tab title and, if allowed, a desktop notice when something new waits for you.
-let seenWaiting = null;
-function announce(waiting) {
-  document.title = waiting.length ? `(${waiting.length}) pitcrew` : "pitcrew";
-  if (seenWaiting !== null && "Notification" in window && Notification.permission === "granted") {
-    for (const j of waiting.filter(j => !seenWaiting.has(j.id)))
-      new Notification("pitcrew: a change is waiting", { body: j.card_id + " by " + j.cli });
-  }
-  seenWaiting = new Set(waiting.map(j => j.id));
-}
-const notify = document.getElementById("notify");
-if ("Notification" in window && Notification.permission === "default") {
-  notify.hidden = false;
-  notify.onclick = async () => { await Notification.requestPermission(); notify.hidden = true; };
-}
-const minutes = m => Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
-let orgDirty = false;
-document.getElementById("orgjson").oninput = () => { orgDirty = true; };
-document.getElementById("orgsave").onclick = async () => {
-  const note = document.getElementById("note");
-  let org;
-  try { org = JSON.parse(document.getElementById("orgjson").value); }
-  catch (e) { note.textContent = "That isn't valid JSON: " + e.message; return; }
-  const res = await fetch("/api/org", {
-    method: "POST",
-    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
-    body: JSON.stringify(org),
+
+// WORK: Filtered jobs table
+function renderWorkJobs(jobs) {
+  const statusFilter = document.getElementById("work-status").value;
+  const query = document.getElementById("work-search").value.trim().toLowerCase();
+  const filtered = sortJobsNewestFirst(jobs).filter(j => {
+    if (statusFilter === "waiting" && !j.waiting) return false;
+    else if (statusFilter !== "all" && statusFilter !== "waiting" && j.status !== statusFilter) return false;
+    if (query) {
+      const idText = String(j.card_id || "").toLowerCase();
+      const titleText = String(j.title || "").toLowerCase();
+      if (!idText.includes(query) && !titleText.includes(query)) return false;
+    }
+    return true;
   });
-  note.textContent = res.ok ? "Saved. Run `pitcrew charter approve` to approve it again." : await res.text();
-  if (res.ok) orgDirty = false;
-  refresh();
-};
-let skillTargets = [];
+
+  table(
+    "jobs",
+    ["Card", "Title", "Worker", "Try", "Status", "Note", ""],
+    filtered.map(j => [
+      el("span", "mono", j.card_id),
+      j.title || "—",
+      j.cli,
+      j.attempt,
+      statusBadge(j),
+      j.note || "—",
+      {
+        buttons: [
+          ...(j.has_diff ? [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) }] : []),
+          ...(j.can_undo ? [{ label: "Undo", run: undo(j.id) }] : []),
+        ],
+      },
+    ])
+  );
+}
+
+document.getElementById("work-status").addEventListener("change", () => {
+  if (lastState) renderWorkJobs(lastState.jobs || []);
+});
+document.getElementById("work-search").addEventListener("input", () => {
+  if (lastState) renderWorkJobs(lastState.jobs || []);
+});
+
+// INSIGHTS: Usage windows, 24h tokens, worker stats
+function renderInsights(s) {
+  const winHolder = document.getElementById("usage-windows");
+  winHolder.textContent = "";
+  const windows = (s.usage && s.usage.windows) || [];
+  if (!windows.length) {
+    winHolder.appendChild(el("div", "empty", "nothing yet"));
+  } else {
+    for (const w of windows) {
+      const card = el("div", "window-card");
+      const head = el("div", "window-head");
+      head.appendChild(el("span", "window-cli", w.cli));
+      head.appendChild(el("span", "window-reset", "resets in " + minutes(w.resets_in_min)));
+      card.appendChild(head);
+
+      const used = Math.round(w.used ?? 0);
+      if (w.allowance && w.allowance > 0) {
+        const allowance = Math.round(w.allowance);
+        const pct = Math.min(100, Math.round((w.used / w.allowance) * 100));
+        card.appendChild(el("div", "window-nums", formatNum(used) + " / about " + formatNum(allowance) + " (" + pct + "%)"));
+        const track = el("div", "progress-track");
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", w.cli + " usage window");
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        track.setAttribute("aria-valuenow", String(pct));
+        const fillClass = pct >= 95 ? "progress-fill full" : pct >= 75 ? "progress-fill near" : "progress-fill";
+        const fill = el("div", fillClass);
+        fill.style.width = pct + "%";
+        track.appendChild(fill);
+        card.appendChild(track);
+      } else {
+        card.appendChild(el("div", "window-nums", formatNum(used) + " used · still learning"));
+      }
+      winHolder.appendChild(card);
+    }
+  }
+
+  table(
+    "usage24",
+    ["CLI", "Attempts, last 24 hours", "Tokens"],
+    ((s.usage && s.usage.last_24h) || []).map(r => [r.cli, formatNum(r.attempts), formatNum(r.tokens)])
+  );
+
+  table(
+    "stats",
+    ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
+    (s.stats || []).map(r => [
+      r.cli,
+      r.model,
+      r.difficulty,
+      formatNum(r.attempts),
+      formatNum(r.passed),
+      formatNum(r.accepted),
+      formatNum(r.tokens_per_accepted),
+    ])
+  );
+}
+
+// SETUP: Skills and Organisation
 const skillNameInput = document.getElementById("skillname");
 const skillTextInput = document.getElementById("skilltext");
 const skillAddBtn = document.getElementById("skilladd");
@@ -242,104 +1719,113 @@ skillAddBtn.onclick = async () => {
     invalidateSkillPreview();
   }
 };
+
+document.getElementById("orgjson").oninput = () => { orgDirty = true; };
+document.getElementById("orgsave").onclick = async () => {
+  let org;
+  try {
+    org = JSON.parse(document.getElementById("orgjson").value);
+  } catch (e) {
+    setNote("That isn't valid JSON: " + e.message);
+    return;
+  }
+  const res = await fetch("/api/org", {
+    method: "POST",
+    headers: { "x-pitcrew-token": token, "content-type": "application/json" },
+    body: JSON.stringify(org),
+  });
+  setNote(res.ok ? "Saved. Run `pitcrew charter approve` to approve it again." : await res.text());
+  if (res.ok) orgDirty = false;
+  refresh();
+};
+
 function skillDetails(sk, wasOpen) {
   const d = document.createElement("details");
   if (wasOpen) d.open = true;
   d.dataset.skill = sk.name;
-  d.appendChild(document.createElement("summary")).textContent = "View";
-  d.appendChild(document.createElement("pre")).textContent = sk.text;
+  d.appendChild(el("summary", "", "View"));
+  d.appendChild(el("pre", "", sk.text));
   return d;
 }
-function renderTerminals(terminals) {
-  const holder = document.getElementById("terminals");
-  holder.textContent = "";
-  if (!terminals || !terminals.length) { holder.textContent = "nothing yet"; return; }
-  for (const t of terminals) {
-    const block = holder.appendChild(document.createElement("div"));
-    const running = t.slots.filter(s => s.job).length;
-    const heading = block.appendChild(document.createElement("h3"));
-    heading.textContent = t.cli + " " + running + "/" + t.max_parallel;
-    const tbl = block.appendChild(document.createElement("table"));
-    for (const s of t.slots) {
-      const tr = tbl.insertRow();
-      if (s.job) {
-        const j = s.job;
-        const elapsed = j.started_ms != null
-          ? Math.max(0, Math.floor((Date.now() - j.started_ms) / 1000)) + " s"
-          : "-";
-        for (const text of [
-          "#" + s.slot,
-          j.card_id,
-          j.title,
-          "asked by " + (j.delegated_by ?? "unknown"),
-          "running " + elapsed,
-        ]) {
-          tr.insertCell().textContent = text;
-        }
-      } else {
-        tr.insertCell().textContent = "#" + s.slot;
-        const idle = tr.insertCell();
-        idle.colSpan = 4;
-        idle.textContent = "idle";
-      }
-    }
-    if (t.queued && t.queued.length) {
-      const q = block.appendChild(document.createElement("p"));
-      q.className = "terminal-queued";
-      q.textContent = "Queued: " + t.queued.map(c => c.card_id + " " + c.title).join(", ");
-    }
-  }
+
+function setupHasInputFocus() {
+  const setup = document.getElementById("view-setup");
+  const active = document.activeElement;
+  if (!setup || !active || !setup.contains(active)) return false;
+  return active.tagName === "INPUT" || active.tagName === "TEXTAREA";
 }
+
+function renderSetup(s) {
+  skillTargets = s.skill_targets ?? [];
+  if (setupHasInputFocus()) return;
+
+  if (!orgDirty) {
+    document.getElementById("orgjson").value = JSON.stringify(s.org ?? {}, null, 2);
+  }
+  table(
+    "org",
+    ["Role", "Kind", "Staff", "Reports to"],
+    Object.entries(s.org ?? {}).map(([name, r]) => [name, r.kind, (r.staff || []).join(", "), r.reports_to])
+  );
+
+  const openSkills = new Set(
+    [...document.querySelectorAll("#skills details[open]")].map(d => d.dataset.skill)
+  );
+  table(
+    "skills",
+    ["Name", "Description", "Size", "Live", "Text", ""],
+    (s.skills ?? []).map(sk => [
+      sk.name,
+      sk.description,
+      sk.chars + " chars",
+      makeBadge(sk.live ? "yes" : "no", sk.live ? "ok" : ""),
+      skillDetails(sk, openSkills.has(sk.name)),
+      {
+        buttons: [{
+          label: "Delete",
+          className: "btn-danger",
+          run: () => {
+            if (confirm("Delete skill " + sk.name + "?")) {
+              post("/api/skill", { action: "delete", name: sk.name });
+            }
+          },
+        }],
+      },
+    ])
+  );
+}
+
 async function refresh() {
   const status = document.getElementById("state");
   try {
     const res = await fetch("/api/state", { headers: { "x-pitcrew-token": token } });
     if (!res.ok) throw new Error(res.status);
     const s = await res.json();
+    lastState = s;
+
     status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
-    drawMap(s.cards);
-    renderTerminals(s.terminals);
     const toggle = document.getElementById("pause");
     toggle.hidden = false;
     toggle.textContent = s.paused ? "Resume" : "Pause";
     toggle.onclick = () => post("/api/pause", { paused: !s.paused });
-    table("inbox", ["Job", "Card", "Worker", "Risk", "Check", ""],
-      s.jobs.filter(j => j.waiting).map(j => [j.id, j.card_id, j.cli, j.risk, j.risk_reasons.join("; "),
-        { buttons: [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) },
-          { label: "Merge", run: decide(j.id, "apply") }, { label: "Reject", run: decide(j.id, "reject") }] }]));
-    announce(s.jobs.filter(j => j.waiting));
-    table("jobs", ["Card", "Worker", "Try", "Status", "Note", ""],
-      s.jobs.slice().reverse().map(j => [j.card_id, j.cli, j.attempt, j.undone ? "merged, undone" : j.status, j.note,
-        { buttons: [...(j.has_diff ? [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) }] : []),
-          ...(j.can_undo ? [{ label: "Undo", run: undo(j.id) }] : [])] }]));
-    table("usage", ["CLI", "Used in this window", "Allowance", "Resets in"],
-      s.usage.windows.map(w => [w.cli, Math.round(w.used), w.allowance ? "about " + Math.round(w.allowance) : "still learning", minutes(w.resets_in_min)]));
-    table("usage24", ["CLI", "Attempts, last 24 hours", "Tokens"],
-      s.usage.last_24h.map(r => [r.cli, r.attempts, r.tokens]));
-    table("stats", ["CLI", "Model", "Difficulty", "Attempts", "Passed", "Merged", "Tokens per merge"],
-      s.stats.map(r => [r.cli, r.model, r.difficulty, r.attempts, r.passed, r.accepted, r.tokens_per_accepted]));
-    if (!orgDirty) document.getElementById("orgjson").value = JSON.stringify(s.org, null, 2);
-    table("org", ["Role", "Kind", "Staff", "Reports to"],
-      Object.entries(s.org).map(([name, r]) => [name, r.kind, r.staff.join(", "), r.reports_to]));
-    skillTargets = s.skill_targets ?? [];
-    const openSkills = new Set(
-      [...document.querySelectorAll("#skills details[open]")].map(d => d.dataset.skill)
-    );
-    table("skills", ["Name", "Description", "Size", "Live", "Text", ""],
-      (s.skills ?? []).map(sk => [
-        sk.name,
-        sk.description,
-        sk.chars + " chars",
-        sk.live ? "yes" : "no",
-        skillDetails(sk, openSkills.has(sk.name)),
-        { buttons: [{ label: "Delete", run: () => {
-          if (confirm("Delete skill " + sk.name + "?")) post("/api/skill", { action: "delete", name: sk.name });
-        } }] },
-      ]));
+
+    const waiting = (s.jobs || []).filter(j => j.waiting);
+    announce(waiting);
+    renderSummary(s.summary);
+    renderNeedsYou(waiting);
+    renderTerminals(s.terminals);
+    renderRecentActivity(s.jobs || []);
+
+    drawMap(s.cards || []);
+    renderWorkJobs(s.jobs || []);
+
+    renderInsights(s);
+    renderSetup(s);
   } catch (e) {
     status.textContent = "Can't reach pitcrew: " + e.message;
   }
 }
+
 refresh();
 setInterval(refresh, 3000);
 </script>
