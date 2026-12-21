@@ -7,6 +7,7 @@ use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
 use pitcrew::commands;
 use pitcrew::dashboard::Dashboard;
+use pitcrew::preset_cmd;
 use pitcrew_core::{Config, TaskCard};
 
 #[derive(Parser)]
@@ -121,6 +122,11 @@ enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Save, list and reuse your setup as a named preset.
+    Preset {
+        #[command(subcommand)]
+        action: PresetAction,
+    },
     /// Remove the worktrees of finished jobs.
     Gc {
         /// Keep those that ended within this many days.
@@ -173,6 +179,33 @@ enum CharterAction {
 enum ConfigAction {
     /// Check the file and explain any problem.
     Check,
+}
+
+#[derive(Subcommand)]
+enum PresetAction {
+    /// Save the current project's reusable setup as a preset.
+    Save {
+        /// Preset name.
+        name: String,
+        /// Short description of the preset.
+        #[arg(long, default_value = "")]
+        description: String,
+        /// Replace an existing preset with the same name.
+        #[arg(long)]
+        force: bool,
+    },
+    /// List saved presets.
+    List,
+    /// Show what a preset contains.
+    Show {
+        /// Preset name.
+        name: String,
+    },
+    /// Delete a saved preset.
+    Delete {
+        /// Preset name.
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -265,6 +298,16 @@ async fn main() -> anyhow::Result<()> {
         } => {
             commands::config_check(&dir, &mut out)?;
         }
+        Command::Preset { action } => match action {
+            PresetAction::Save {
+                name,
+                description,
+                force,
+            } => preset_cmd::preset_save(&dir, &name, &description, force, &mut out)?,
+            PresetAction::List => preset_cmd::preset_list(&mut out)?,
+            PresetAction::Show { name } => preset_cmd::preset_show(&name, &mut out)?,
+            PresetAction::Delete { name } => preset_cmd::preset_delete(&name, &mut out)?,
+        },
         Command::Gc { days } => commands::gc(&dir, days, &mut out)?,
         Command::Mcp { role } if role == "worker" => commands::mcp_worker(&dir).await?,
         Command::Mcp { .. } => commands::mcp(&dir).await?,
