@@ -1,13 +1,89 @@
 # pitcrew
 
-**pitcrew is an open-source Rust tool that lets one AI coding CLI plan a software project while
-other AI coding CLIs build it in parallel, on the developer's own computer, with every step
-logged.**
+**Run Claude Code, Codex and Antigravity as one team.** pitcrew is an open-source Rust tool that
+lets one AI coding CLI plan a project while your other CLIs build it in parallel, each in its own
+git worktree, on your own computer, with every step logged and every risky change left for you.
 
-> **Status: early development (December 2026).** There is no release yet. Antigravity (`agy`)
-> works as a built-in worker and was run end to end on Gemini models; Codex as a worker and
-> Claude as a worker are not built. The job engine and hub tools are also tested against a fake
-> worker. See the [roadmap](#what-is-on-the-pitcrew-roadmap).
+[![CI](https://github.com/divy042000/pitcrew/actions/workflows/ci.yml/badge.svg)](https://github.com/divy042000/pitcrew/actions/workflows/ci.yml)
+[![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)](#what-licence-does-pitcrew-use)
+![Rust](https://img.shields.io/badge/rust-1.90%2B-orange)
+![Local only, no telemetry](https://img.shields.io/badge/local%20only-no%20telemetry-green)
+
+**Jump to:** [See it work](#see-it-work) · [Try it](#try-it-in-five-minutes) · [What you get](#what-you-get) · [How it works](#how-does-pitcrew-work) · [FAQ](#does-pitcrew-need-api-keys) · [Docs map](#where-to-find-things) · [Roadmap](#what-is-on-the-pitcrew-roadmap) · [Contribute](#how-can-i-contribute-to-pitcrew)
+
+> **Status: early development (December 2026), no release yet.** Antigravity (`agy`) works as a
+> built-in worker and has been run end to end on Gemini models. Codex and Claude as workers are
+> not built. You can build pitcrew from source today.
+
+## See it work
+
+A real run: a hub hands one small card to Antigravity (Gemini Hydrogen) over MCP.
+
+```text
+hub     card_create  "Add shout()"   acceptance: npm test
+hub     delegate     card C-0001 -> agy (gemini-4-hydrogen-low)
+agy     works in its own worktree  .pitcrew/worktrees/C-0001-1
+pitcrew runs the card's check: npm test -> ok     risk: low     27 s after the hand-off
+hub     job_apply    merged   (a high-risk change would wait for you: pitcrew apply <job>)
+you     pitcrew undo <job>   takes it back out with one revert commit
+```
+
+Three cards at once on three Antigravity slots, as the dashboard shows them:
+
+```text
+agy  3/3   #1 B-1 by claude-code 14s | #2 B-2 by claude-code 14s | #3 B-3 by claude-code 14s
+```
+
+Measured on five small coding tasks with Gemini Hydrogen (low): all five passed with and without
+pitcrew, and pitcrew added about 1.6 seconds and 2% more tokens per task. Three cards took 64
+seconds on one slot, 42 on two and 30 on three. This is a small sample on a small project, so
+read it as "no visible cost", not as proof of savings.
+
+## Try it in five minutes
+
+You need git, a Rust toolchain and one signed-in AI CLI. There is no release yet, so build from
+source:
+
+```console
+$ git clone https://github.com/divy042000/pitcrew.git
+$ cargo install --path pitcrew/crates/pitcrew
+$ cd your-project            # a git repository with at least one commit
+$ pitcrew init --hub claude  # or codex, or agy
+$ pitcrew doctor             # checks git, the configuration and each CLI
+$ claude mcp add pitcrew -- pitcrew mcp      # connect your hub (Codex: codex mcp add …)
+$ pitcrew dashboard          # jobs, diffs, terminals, skills, one page on your computer
+```
+
+Then ask your hub for something small and checkable. The [quickstart](docs/src/quickstart.md)
+walks through it.
+
+## What you get
+
+| | |
+|---|---|
+| **A terminal board** | See which task each Antigravity slot is working on, who asked for it and for how long. |
+| **Review that can't be skipped** | A different vendor reviews each change. High-risk changes (dependencies, CI, protected paths) only you can merge. |
+| **Undo** | `pitcrew undo <job>` reverts a merged change with a new commit. |
+| **Usage-aware scheduling** | Jobs pause at a usage limit and resume on the same CLI and account. Work never silently moves to another CLI. |
+| **A shared brain** | One project memory, one set of conventions for `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, and skills you manage once from the dashboard. |
+| **Several accounts** | Run several Antigravity accounts side by side, each with its own usage window. |
+| **Crash resume** | If pitcrew stops mid-job, the job continues on the same CLI. |
+| **Notifications** | Run your own program when a change needs review, fails or pauses. Nothing leaves your computer. |
+| **No keys, no telemetry** | It starts the official CLIs you already signed in to, and never reads their logins. |
+
+## Where to find things
+
+| You want to | Go to |
+|---|---|
+| Get started | [Quickstart](docs/src/quickstart.md) · [Install](docs/src/install.md) |
+| Pick your hub | [Claude Code](docs/src/hub-claude-code.md) · [Codex](docs/src/hub-codex.md) · [Antigravity](docs/src/hub-antigravity.md) |
+| Change settings | [Configuration](docs/src/configuration.md) |
+| Understand the ideas | [Concepts](docs/src/concepts.md) · [FAQ](docs/src/faq.md) |
+| See the hub and worker tools | [MCP tool reference](docs/src/mcp-tools.md) |
+| Fix a problem | [Troubleshooting](docs/src/troubleshooting.md) |
+| Check the rules | [Vendor terms and safety](docs/src/terms-and-safety.md) |
+| Add your own CLI | [Adding a CLI](docs/src/adding-a-cli.md) |
+| Give an AI assistant the whole project | [llms.txt](llms.txt) · [llms-full.txt](llms-full.txt) |
 
 ## Quick facts
 
@@ -19,7 +95,7 @@ logged.**
 | **Written in** | Rust, shipped as a single binary |
 | **Runs on** | The developer's own computer: Windows, Linux and macOS |
 | **Licence** | MIT OR Apache-2.0 |
-| **Status** | Early development, no release yet |
+| **Status** | Early development, no release yet; Antigravity works as a worker |
 | **Repository** | https://github.com/divy042000/pitcrew |
 
 ## Spoken summary (about 30 seconds)
@@ -30,8 +106,8 @@ usual. That assistant writes the plan and splits it into small tasks. pitcrew th
 tasks to your other assistants, which work on them at the same time, each in its own copy of
 the project. A different assistant reviews each result before it's merged. Every step is
 logged. The goal is to get more done with the subscriptions you already pay for, and to use
-the expensive models only where they matter. pitcrew is in early development and isn't usable
-yet.
+the expensive models only where they matter. pitcrew is in early development: Antigravity works as
+a worker today, and there is no release yet.
 
 ---
 
