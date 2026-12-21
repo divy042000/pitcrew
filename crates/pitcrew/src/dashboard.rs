@@ -371,13 +371,8 @@ async fn state(State(project): State<Arc<Project>>) -> Response {
     }
 }
 
-/// Every saved card with where it stands: the status of its latest build job,
-/// else `queued` if the scheduler holds it, else `new`.
-fn cards(
-    folder: &std::path::Path,
-    jobs: &[pitcrew_core::Job],
-    queued: &[(String, String)],
-) -> Vec<Value> {
+/// Reads every saved card, sorted by id.
+fn load_cards(folder: &std::path::Path) -> Vec<pitcrew_core::TaskCard> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
@@ -388,6 +383,16 @@ fn cards(
         .collect();
     cards.sort_by(|a, b| a.id.cmp(&b.id));
     cards
+}
+
+/// Every saved card with where it stands: the status of its latest build job,
+/// else `queued` if the scheduler holds it, else `new`.
+fn cards(
+    loaded: &[pitcrew_core::TaskCard],
+    jobs: &[pitcrew_core::Job],
+    queued: &[(String, String)],
+) -> Vec<Value> {
+    loaded
         .iter()
         .map(|c| {
             // Ids sort by creation time, so the last job is the latest.
@@ -495,6 +500,105 @@ fn terminals(config: &Config, jobs: &[pitcrew_core::Job], cards: &[Value]) -> Ve
         .collect()
 }
 
+/// Acceptance checks, diffstat and full summary for a waiting job.
+fn waiting_details(
+    manager: Option<&JobManager>,
+    job: &pitcrew_core::Job,
+) -> (Vec<Value>, Option<Value>, Option<String>) {
+    if let Some(res) = manager.and_then(|m| m.result(job.id).ok()) {
+        let checks = res
+            .acceptance
+            .into_iter()
+            .map(|c| json!({ "cmd": c.cmd, "exit": c.exit }))
+            .collect();
+        let diffstat = res.diffstat.map(|(files, insertions, deletions)| {
+            json!({
+                "files": files,
+                "insertions": insertions,
+                "deletions": deletions,
+            })
+        });
+        (checks, diffstat, res.summary)
+    } else {
+        (Vec::new(), None, job.summary.clone())
+    }
+}
+
+/// Counts shown at the top of the dashboard.
+fn summary(raw_jobs: &[pitcrew_core::Job], waiting: usize, terminals: &[Value], now: u64) -> Value {
+    let day_ago = now.saturating_sub(24 * 3_600_000);
+    let slots_total: u64 = terminals
+        .iter()
+        .filter_map(|t| t.get("max_parallel").and_then(Value::as_u64))
+        .sum();
+    let count_status = |status| raw_jobs.iter().filter(|j| j.status == status).count();
+    let merged_24h = raw_jobs
+        .iter()
+        .filter(|j| j.status == JobStatus::Merged && j.ended_ms.is_some_and(|t| t >= day_ago))
+        .count();
+    json!({
+        "waiting": waiting,
+        "running": count_status(JobStatus::Running),
+        "slots_total": slots_total,
+        "failed": count_status(JobStatus::Failed),
+        "paused": count_status(JobStatus::Paused),
+        "merged_24h": merged_24h,
+    })
+}
+
+/// JSON items for the jobs list, enriching waiting jobs with check/diff/report details.
+fn job_items(
+    repo: &Repo,
+    raw_jobs: &[pitcrew_core::Job],
+    loaded_cards: &[pitcrew_core::TaskCard],
+    waiting: &[Ulid],
+) -> Vec<Value> {
+    let card_map: std::collections::BTreeMap<&str, &pitcrew_core::TaskCard> =
+        loaded_cards.iter().map(|c| (c.id.as_str(), c)).collect();
+    let manager = if waiting.is_empty() {
+        None
+    } else {
+        crate::commands::open(repo.root())
+            .and_then(|(repo, loaded)| {
+                JobManager::open(repo, loaded.config, Vec::new()).map_err(anyhow::Error::from)
+            })
+            .ok()
+    };
+    raw_jobs
+        .iter()
+        .map(|j| {
+            let note = j.summary.as_deref().and_then(|s| s.lines().next());
+            let card = card_map.get(j.card_id.as_str()).copied();
+            let is_waiting = waiting.contains(&j.id);
+            let mut item = json!({
+                "id": j.id, "card_id": j.card_id, "cli": j.cli, "attempt": j.attempt,
+                "status": JobStatus::as_str(j.status), "risk": j.risk,
+                "risk_reasons": j.risk_reasons, "note": note,
+                "slot": j.slot, "started_ms": j.started_ms, "delegated_by": j.delegated_by,
+                "waiting": is_waiting,
+                "can_undo": j.status == JobStatus::Merged
+                    && j.merged_commit.is_some()
+                    && j.undone.is_none(),
+                "undone": j.undone.is_some(),
+                "has_diff": j.worktree.is_some() || j.merged_commit.is_some(),
+                "title": card.map(|c| c.title.as_str()),
+                "goal": card.map(|c| c.goal.as_str()),
+                "resume_at_ms": (j.status == JobStatus::Paused)
+                    .then_some(j.resume_at_ms)
+                    .flatten(),
+                "ended_ms": j.ended_ms,
+            });
+            if is_waiting && let Some(obj) = item.as_object_mut() {
+                let (checks, diffstat, report) = waiting_details(manager.as_deref(), j);
+                obj.insert("checks".into(), json!(checks));
+                obj.insert("diffstat".into(), json!(diffstat));
+                obj.insert("report".into(), json!(report));
+            }
+            item
+        })
+        .collect()
+}
+
 /// Everything the page shows, read fresh.
 fn read(repo: &Repo) -> anyhow::Result<Value> {
     let home = repo.root().join(".pitcrew");
@@ -510,31 +614,17 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
     } else {
         (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
-    let cards = cards(&home.join("brain/cards"), &raw_jobs, &queued);
+    let loaded_cards = load_cards(&home.join("brain/cards"));
+    let cards = cards(&loaded_cards, &raw_jobs, &queued);
     let waiting: Vec<Ulid> = inbox::waiting(&raw_jobs).iter().map(|j| j.id).collect();
-    let jobs: Vec<Value> = raw_jobs
-        .iter()
-        .map(|j| {
-            let note = j.summary.as_deref().and_then(|s| s.lines().next());
-            json!({
-                "id": j.id, "card_id": j.card_id, "cli": j.cli, "attempt": j.attempt,
-                "status": JobStatus::as_str(j.status), "risk": j.risk,
-                "risk_reasons": j.risk_reasons, "note": note,
-                "slot": j.slot, "started_ms": j.started_ms, "delegated_by": j.delegated_by,
-                "waiting": waiting.contains(&j.id),
-                "can_undo": j.status == JobStatus::Merged
-                    && j.merged_commit.is_some()
-                    && j.undone.is_none(),
-                "undone": j.undone.is_some(),
-                "has_diff": j.worktree.is_some() || j.merged_commit.is_some(),
-            })
-        })
-        .collect();
+    let jobs = job_items(repo, &raw_jobs, &loaded_cards, &waiting);
     let config = match std::fs::read_to_string(repo.root().join(crate::commands::CONFIG_FILE)) {
         Ok(text) => Config::from_toml(&text)?.config,
         Err(_) => Config::default(),
     };
     let terminals = terminals(&config, &raw_jobs, &cards);
+    let now = pitcrew_store::now_ms();
+    let summary = summary(&raw_jobs, waiting.len(), &terminals, now);
     let brain = home.join("brain");
     let first_target = config.skills.targets.first();
     let skills: Vec<Value> = pitcrew_brain::skills::list(&brain)
@@ -558,11 +648,12 @@ fn read(repo: &Repo) -> anyhow::Result<Value> {
         .collect();
     Ok(json!({
         "paused": repo.root().join(PAUSE_FILE).exists(),
+        "summary": summary,
         "terminals": terminals,
         "jobs": jobs,
         "cards": cards,
         "stats": summarize(&ledger),
-        "usage": usage(&windows, &ledger, pitcrew_store::now_ms()),
+        "usage": usage(&windows, &ledger, now),
         "org": config.org,
         "skills": skills,
         "skill_targets": config.skills.targets,
