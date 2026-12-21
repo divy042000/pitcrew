@@ -13,3 +13,4 @@
 .pitcrew/paused
 .pitcrew/charter.approved
 .pitcrew/pitcrew.db*
+.pitcrew/dashboard.json

@@ -31,13 +31,14 @@ use crate::mcp::{HubServer, WorkerServer};
 pub const CONFIG_FILE: &str = "pitcrew.toml";
 
 /// Lines `init` makes sure `.gitignore` holds.
-const IGNORED: [&str; 6] = [
+const IGNORED: [&str; 7] = [
     ".pitcrew/worktrees/",
     ".pitcrew/logs/",
     ".pitcrew/results/",
     ".pitcrew/paused",
     ".pitcrew/charter.approved",
     ".pitcrew/pitcrew.db*",
+    ".pitcrew/dashboard.json",
 ];
 
 /// The repository containing `dir` and its configuration.

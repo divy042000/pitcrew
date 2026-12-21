@@ -391,6 +391,24 @@ when a change starts waiting.
   tokens, not money.
 - **Undo:** a merged change has an **Undo** button, the same as `pitcrew undo`.
 
+## Dashboard settings
+
+The dashboard has four views: **Now** (what needs you, what is running, what just happened), **Work** (the build map and every job, with filters), **Insights** (usage windows and per-worker numbers) and **Setup** (settings, skills and the organisation).
+
+You change how it looks and behaves under **Setup, Dashboard settings**. The choices are saved in `.pitcrew/dashboard.json`, which stays on your computer and is never committed. It is separate from `pitcrew.toml`, so saving it does not cancel your charter approval.
+
+| Setting | Values | Default |
+|---|---|---|
+| `start_view` | `now`, `work`, `insights`, `setup` | `now` |
+| `theme` | `system`, `light`, `dark` | `system` |
+| `density` | `comfortable`, `compact` | `comfortable` |
+| `refresh_seconds` | 2 to 60 | 3 |
+| `history_limit` | 10 to 500 jobs shown | 50 |
+| `panels` | an ordered list of `needs_you`, `terminals`, `activity` for the Now view | all three |
+| `notify_waiting`, `notify_failed`, `notify_paused` | true or false | true, true, false |
+
+A file that is broken or has a value out of range is ignored, the defaults apply, and the page shows a banner saying why. Delete the file to go back to the defaults.
+
 ## Antigravity (`agy`) as a worker
 
 Antigravity is a built-in worker. If `agy` isn't on PATH (on Windows it installs
