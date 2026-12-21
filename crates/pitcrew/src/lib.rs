@@ -5,6 +5,7 @@ pub mod charter;
 pub mod commands;
 pub mod config_edit;
 pub mod dashboard;
+pub mod dashboard_settings;
 pub mod demo;
 pub mod inbox;
 pub mod jobs;
