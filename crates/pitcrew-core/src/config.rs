@@ -450,6 +450,26 @@ pub struct Logs {
     pub redact: bool,
 }
 
+/// Skills synced from the brain into each CLI's skills folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Skills {
+    /// Relative folders where brain skills are copied.
+    #[serde(default = "default_skill_targets")]
+    pub targets: Vec<String>,
+}
+
+fn default_skill_targets() -> Vec<String> {
+    vec![".claude/skills".into()]
+}
+
+impl Default for Skills {
+    fn default() -> Self {
+        Self {
+            targets: default_skill_targets(),
+        }
+    }
+}
+
 /// The contents of `pitcrew.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
@@ -474,6 +494,9 @@ pub struct Config {
     /// Shared brain settings.
     #[serde(default)]
     pub brain: BrainSettings,
+    /// Project skills settings.
+    #[serde(default)]
+    pub skills: Skills,
     /// How usage windows are counted.
     #[serde(default)]
     pub usage: UsageSettings,
@@ -519,6 +542,7 @@ impl Default for Config {
             routing: Routing::default(),
             logs: Logs::default(),
             brain: BrainSettings::default(),
+            skills: Skills::default(),
             usage: UsageSettings::default(),
             backlog: Backlog::default(),
             scheduler: Scheduler::default(),
@@ -753,6 +777,22 @@ impl Config {
                 return invalid(format!("verify.{key}: {e}"));
             }
         }
+        for target in &self.skills.targets {
+            let path = std::path::Path::new(target);
+            let valid = !target.is_empty()
+                && !path.is_absolute()
+                && path.components().all(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                });
+            if !valid {
+                return invalid(format!(
+                    "skills.targets entry `{target}` must be a non-empty relative path without `..`"
+                ));
+            }
+        }
         for (key, list) in &self.routing.difficulty {
             if !["trivial", "routine", "hard", "architectural"].contains(&key.as_str()) {
                 return invalid(format!("routing.difficulty.{key} is not a difficulty"));
@@ -880,5 +920,21 @@ mod tests {
         insta::assert_snapshot!(error("[routing.difficulty]\nroutine = [\"nobody\"]"));
         insta::assert_snapshot!(error("[verify]\nallow = [\"cargo test && ls\"]"));
         assert!(error("hub = ").contains("line 1"));
+    }
+
+    #[test]
+    fn skills_targets_default_and_validate() {
+        let def = Config::from_toml("").unwrap().config;
+        assert_eq!(def.skills.targets, [".claude/skills"]);
+
+        let custom = Config::from_toml("[skills]\ntargets = [\"a/b\"]")
+            .unwrap()
+            .config;
+        assert_eq!(custom.skills.targets, ["a/b"]);
+
+        for bad in ["", "/abs", "../up", "a/../b"] {
+            let msg = error(&format!("[skills]\ntargets = [{bad:?}]"));
+            assert!(msg.contains("skills.targets"), "{bad}: {msg}");
+        }
     }
 }

@@ -429,6 +429,44 @@ impl Repo {
         git!(&self.root, "branch", "-D", wt.branch)?;
         Ok(())
     }
+
+    /// Appends any pattern not already present to the repository's `info/exclude`.
+    pub fn exclude(&self, patterns: &[String]) -> Result<(), GitError> {
+        if patterns.is_empty() {
+            return Ok(());
+        }
+        let raw = git!(&self.root, "rev-parse", "--git-path", "info/exclude")?;
+        let path = PathBuf::from(raw.trim());
+        let exclude_path = if path.is_absolute() {
+            path
+        } else {
+            self.root.join(path)
+        };
+        if let Some(parent) = exclude_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut content = match std::fs::read_to_string(&exclude_path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
+        let mut changed = false;
+        for pattern in patterns {
+            if content.lines().any(|line| line == pattern) {
+                continue;
+            }
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push('\n');
+            }
+            content.push_str(pattern);
+            content.push('\n');
+            changed = true;
+        }
+        if changed {
+            std::fs::write(&exclude_path, content)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -574,5 +612,26 @@ mod tests {
             Repo::discover(plain.path()),
             Err(GitError::NotARepo(_))
         ));
+    }
+
+    #[test]
+    fn exclude_appends_unique_patterns_and_ignores_in_worktrees() {
+        let (dir, repo) = repo();
+        let pattern = "/.claude/skills/my-skill/".to_string();
+        repo.exclude(std::slice::from_ref(&pattern)).unwrap();
+        // Calling again with the same pattern does not duplicate it.
+        repo.exclude(std::slice::from_ref(&pattern)).unwrap();
+
+        let exclude_rel = git!(dir.path(), "rev-parse", "--git-path", "info/exclude").unwrap();
+        let exclude_path = dir.path().join(exclude_rel.trim());
+        let text = fs::read_to_string(exclude_path).unwrap();
+        assert_eq!(text.lines().filter(|l| *l == pattern).count(), 1);
+
+        let wt = repo.create("E-1", 1).unwrap();
+        let skill_dir = wt.path.join(".claude/skills/my-skill");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(skill_dir.join("SKILL.md"), "hello\n").unwrap();
+        assert!(!repo.commit_all(&wt, "should not commit skill").unwrap());
+        repo.remove(&wt).unwrap();
     }
 }

@@ -733,6 +733,75 @@ pub fn sync_instructions(dir: &Path, create: bool, out: &mut impl Write) -> Resu
     Ok(())
 }
 
+/// Lists project skills stored in `.pitcrew/brain/skills`.
+pub fn skills_list(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, _) = open(dir)?;
+    let brain = repo.root().join(".pitcrew/brain");
+    let skills = pitcrew_brain::skills::list(&brain);
+    if skills.is_empty() {
+        writeln!(out, "no skills yet")?;
+        return Ok(());
+    }
+    for skill in skills {
+        writeln!(
+            out,
+            "{}\t{}\t{} chars",
+            skill.name,
+            skill.description,
+            skill.text.chars().count()
+        )?;
+    }
+    Ok(())
+}
+
+/// Copies brain skills into configured target folders in the repository root
+/// and excludes managed folders from git commits.
+fn sync_skills_in_repo(repo: &Repo, config: &Config, out: &mut impl Write) -> Result<()> {
+    let brain = repo.root().join(".pitcrew/brain");
+    let report = pitcrew_brain::skills::sync(repo.root(), &brain, &config.skills.targets);
+    let patterns: Vec<String> = report
+        .written
+        .iter()
+        .map(|p| format!("/{}/", p.trim_matches('/')))
+        .collect();
+    repo.exclude(&patterns)?;
+    for path in &report.written {
+        writeln!(out, "written {path}")?;
+    }
+    for path in &report.removed {
+        writeln!(out, "removed {path}")?;
+    }
+    for path in &report.skipped {
+        writeln!(out, "skipped {path}")?;
+    }
+    Ok(())
+}
+
+/// Adds or updates a project skill from `file`, then syncs it to the repo root.
+pub fn skills_add(dir: &Path, name: &str, file: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let brain = repo.root().join(".pitcrew/brain");
+    pitcrew_brain::skills::add(&brain, name, &text)?;
+    writeln!(out, "added skill {name}")?;
+    sync_skills_in_repo(&repo, &loaded.config, out)
+}
+
+/// Removes a project skill from the brain, then syncs the repo root.
+pub fn skills_remove(dir: &Path, name: &str, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    let brain = repo.root().join(".pitcrew/brain");
+    pitcrew_brain::skills::remove(&brain, name)?;
+    writeln!(out, "removed skill {name}")?;
+    sync_skills_in_repo(&repo, &loaded.config, out)
+}
+
+/// Syncs brain skills into the configured target folders at the repo root.
+pub fn skills_sync(dir: &Path, out: &mut impl Write) -> Result<()> {
+    let (repo, loaded) = open(dir)?;
+    sync_skills_in_repo(&repo, &loaded.config, out)
+}
+
 /// Records the charter as it is now as approved, and shows what it allows.
 pub fn charter_approve(dir: &Path, out: &mut impl Write) -> Result<()> {
     let (repo, loaded) = open(dir)?;
