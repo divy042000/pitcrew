@@ -1829,9 +1829,11 @@ impl JobManager {
             j.risk_reasons = reasons;
             j.session_id = outcome.session_id;
             j.usage = outcome.usage;
+            let explained = forbidden.is_some();
             let said = forbidden.or(outcome.final_text);
             // A worker that stops without a word leaves nothing to read; say why it failed.
-            let note = (status == JobStatus::Failed).then(|| failure_note(&results, changes.len()));
+            let note = (status == JobStatus::Failed && !explained)
+                .then(|| failure_note(&results, changes.len()));
             j.summary = match (said.filter(|t| !t.trim().is_empty()), note) {
                 (Some(said), Some(note)) => Some(format!("{said}\n\npitcrew: {note}")),
                 (Some(said), None) => Some(said),
