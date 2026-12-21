@@ -161,6 +161,7 @@ mod tests {
             permission: Permission::Edit,
             resume: None,
             timeout: Duration::from_secs(5),
+            commands: Vec::new(),
         }
     }
 

@@ -45,6 +45,10 @@ pub struct RunRequest {
     pub resume: Option<String>,
     /// Longest the run may take.
     pub timeout: Duration,
+    /// Commands the worker may run to check its own work, spelled out in full.
+    /// They come from the card and from `[verify]`, so they are ones pitcrew
+    /// already trusts. A CLI that asks before running commands is told these.
+    pub commands: Vec<String>,
 }
 
 /// A run that couldn't start.

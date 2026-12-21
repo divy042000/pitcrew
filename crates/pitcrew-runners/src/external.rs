@@ -199,6 +199,7 @@ mod tests {
             permission: pitcrew_core::Permission::ReadOnly,
             resume: None,
             timeout: Duration::from_secs(9),
+            commands: Vec::new(),
         };
         let value: serde_json::Value = serde_json::from_str(&request_line(&request)).unwrap();
         assert_eq!(value["protocol"], 1);

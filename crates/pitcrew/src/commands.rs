@@ -124,6 +124,15 @@ pub fn init(dir: &Path, hub: Option<&str>, background: bool, out: &mut impl Writ
                  enabled = true\n",
             );
         }
+        if pitcrew_runners::probe::find_program("agy", root).is_none()
+            && let Some(path) = known_agy_location()
+        {
+            let _ = write!(
+                text,
+                "\n[runners.agy]\n# Where Antigravity is installed; it is not on your PATH.\npath = {:?}\n",
+                path.to_string_lossy().replace('\\', "/")
+            );
+        }
         Config::from_toml(&text)?;
         fs::write(&config_path, text)?;
         writeln!(out, "wrote {CONFIG_FILE}")?;
@@ -254,20 +263,7 @@ pub fn fake_worker(
 /// Checks git, the configuration and each CLI, with a fix for every problem.
 pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
     let mut problems = 0_u32;
-    let config = match open(dir) {
-        Ok((repo, loaded)) => {
-            writeln!(out, "ok    repository: {}", repo.root().display())?;
-            for warning in &loaded.warnings {
-                writeln!(out, "warn  {CONFIG_FILE}: {warning}")?;
-            }
-            loaded.config
-        }
-        Err(e) => {
-            writeln!(out, "FAIL  {e:#}")?;
-            problems += 1;
-            Config::default()
-        }
-    };
+    let config = doctor_config(dir, out, &mut problems)?;
     if config.verify.allow.is_empty() {
         writeln!(
             out,
@@ -285,6 +281,13 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
         let role = if is_hub { "hub" } else { "worker" };
         let probe = probe_cli(cli, settings.path.as_deref()).await;
         if !probe.installed {
+            if !is_hub && !uses_cli(&config, cli) {
+                writeln!(
+                    out,
+                    "skip  {cli}: not installed, and nothing in your org or routing uses it"
+                )?;
+                continue;
+            }
             writeln!(
                 out,
                 "FAIL  {cli} ({role}): not found; install it, set runners.{cli}.path, or turn it off"
@@ -849,4 +852,49 @@ async fn check_agy_account(
         )?,
     }
     Ok(0)
+}
+
+/// Whether the organisation, the routing or an explicit setting names `cli`.
+fn uses_cli(config: &Config, cli: &str) -> bool {
+    let staffed = config
+        .org
+        .values()
+        .flat_map(|role| role.staff.iter())
+        .any(|entry| entry.split(':').next() == Some(cli));
+    let routed = config
+        .routing
+        .difficulty
+        .values()
+        .any(|list| list.picks().iter().any(|pick| pick.cli() == cli));
+    let asked = config
+        .runners
+        .get(cli)
+        .is_some_and(|r| r.enabled == Some(true));
+    staffed || routed || asked
+}
+
+/// Where Antigravity installs itself on Windows, if it is there. pitcrew has not
+/// seen where it goes on other systems, so it looks nowhere else.
+fn known_agy_location() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let path = PathBuf::from(base).join("agy").join("bin").join("agy.exe");
+    path.is_file().then_some(path)
+}
+
+/// The first lines of `doctor`: the repository and the configuration.
+fn doctor_config(dir: &Path, out: &mut impl Write, problems: &mut u32) -> Result<Config> {
+    Ok(match open(dir) {
+        Ok((repo, loaded)) => {
+            writeln!(out, "ok    repository: {}", repo.root().display())?;
+            for warning in &loaded.warnings {
+                writeln!(out, "warn  {CONFIG_FILE}: {warning}")?;
+            }
+            loaded.config
+        }
+        Err(e) => {
+            writeln!(out, "FAIL  {e:#}")?;
+            *problems += 1;
+            Config::default()
+        }
+    })
 }

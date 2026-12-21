@@ -12,6 +12,8 @@ fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pitcrew"))
         .args(args)
         .current_dir(dir)
+        // Where `init` looks for an Antigravity install; not the real one.
+        .env("LOCALAPPDATA", dir.join("no-local-app-data"))
         .output()
         .unwrap()
 }
@@ -96,7 +98,7 @@ fn status_logs_gc_and_config_check_work_on_a_new_project() {
 #[test]
 fn doctor_fails_with_a_fix_when_a_cli_is_missing() {
     let dir = repo();
-    let config = "[runners.claude]\npath = \"nope\"\n[runners.codex]\npath = \"nope\"\n[runners.agy]\npath = \"nope\"";
+    let config = "[runners.claude]\npath = \"nope\"\n[runners.codex]\nenabled = true\npath = \"nope\"\n[runners.agy]\nenabled = true\npath = \"nope\"";
     fs::write(dir.path().join("pitcrew.toml"), config).unwrap();
     let out = run(dir.path(), &["doctor"]);
     assert!(!out.status.success());
@@ -349,4 +351,31 @@ fn init_turns_background_work_on_only_when_asked() {
         config.contains("[backlog]") && config.contains("enabled = true"),
         "{config}"
     );
+}
+
+#[test]
+fn doctor_does_not_fail_on_a_cli_nothing_uses() {
+    let dir = repo();
+    // Claude is the hub and is missing; Codex and Antigravity are missing too,
+    // but nothing names them, so only the hub is a problem.
+    let config = "[runners.claude]\npath = \"nope\"\n[runners.codex]\npath = \"nope\"\n[runners.agy]\npath = \"nope\"";
+    fs::write(dir.path().join("pitcrew.toml"), config).unwrap();
+    let text = text(&run(dir.path(), &["doctor"]));
+    assert!(text.contains("skip  codex: not installed"), "{text}");
+    assert!(text.contains("skip  agy: not installed"), "{text}");
+    assert!(text.contains("1 problem(s) found"), "{text}");
+}
+
+#[test]
+fn init_writes_the_path_of_an_antigravity_that_is_not_on_path() {
+    let dir = repo();
+    let agy = dir.path().join("no-local-app-data/agy/bin");
+    fs::create_dir_all(&agy).unwrap();
+    fs::write(agy.join("agy.exe"), "").unwrap();
+    let out = run(dir.path(), &["init"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let config = fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap();
+    assert!(config.contains("[runners.agy]"), "{config}");
+    assert!(config.contains("agy/bin/agy.exe"), "{config}");
+    assert!(!config.contains('\\'), "forward slashes only: {config}");
 }

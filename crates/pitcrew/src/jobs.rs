@@ -1692,6 +1692,11 @@ impl JobManager {
             },
             resume: job.session_id.clone(),
             timeout: WORKER_TIMEOUT,
+            commands: if reviewing {
+                Vec::new()
+            } else {
+                self.checking_commands(card)
+            },
         };
         let (events, mut received) = mpsc::channel::<Event>(64);
         let handle = match runner.start(request, events).await {
@@ -2510,5 +2515,23 @@ fn failure_note(results: &[CommandResult], changed_files: usize) -> String {
             format!("{nothing}the check `{}` failed ({code}): {tail}", r.cmd)
         }
         None => format!("{nothing}the change was refused"),
+    }
+}
+
+impl JobManager {
+    /// The commands a worker may run to check its own work: the card's acceptance
+    /// commands and the configured fmt, lint and full checks, each once.
+    fn checking_commands(&self, card: &TaskCard) -> Vec<String> {
+        let mut all: Vec<String> = card.acceptance.commands.clone();
+        let verify = &self.config.verify;
+        all.extend(
+            [&verify.fmt, &verify.lint, &verify.full]
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        all.retain(|c| seen.insert(c.clone()));
+        all
     }
 }

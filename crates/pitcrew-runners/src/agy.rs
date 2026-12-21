@@ -107,6 +107,17 @@ pub fn arguments(
     if let Some(id) = &request.resume {
         args.extend(["--conversation".into(), id.into()]);
     }
+    if !request.commands.is_empty() {
+        // Headless agy can't ask, so it refuses every command it isn't told it may run.
+        // Only these exact commands are allowed, for this session, and nothing is saved.
+        let allow: Vec<String> = request
+            .commands
+            .iter()
+            .map(|c| format!("command({c})"))
+            .collect();
+        let settings = serde_json::json!({"permissions": {"allow": allow}});
+        args.extend(["--settings".into(), settings.to_string().into()]);
+    }
     Ok(args)
 }
 
@@ -187,9 +198,13 @@ impl Stream {
         ))];
         let answer = result["response"].as_str().unwrap_or_default().trim_end();
         if result["status"].as_str() == Some("SUCCESS") {
-            events.push(Event::Completed {
-                text: answer.to_string(),
-            });
+            let denied = denied(&result["denied_actions"]);
+            let text = match (answer.is_empty(), denied) {
+                (true, Some(what)) => what,
+                (false, Some(what)) => format!("{answer}\n\n{what}"),
+                (_, None) => answer.to_string(),
+            };
+            events.push(Event::Completed { text });
             return events;
         }
         let why = result["error"]
@@ -209,6 +224,22 @@ impl Stream {
         });
         events
     }
+}
+
+/// What agy was refused, if it was: a headless run can't ask, so it skips the step.
+fn denied(actions: &Value) -> Option<String> {
+    let names: Vec<String> = actions
+        .as_array()?
+        .iter()
+        .filter_map(|a| a["action"].as_str().map(String::from))
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "agy was not allowed to do: {}. pitcrew allows only the card's own check commands; \
+             anything else needs a permission rule in agy's settings.json.",
+            names.join(", ")
+        )
+    })
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -513,6 +544,7 @@ mod tests {
 
     const EDIT: &str = include_str!("../tests/fixtures/agy/edit.jsonl");
     const BAD_MODEL: &str = include_str!("../tests/fixtures/agy/bad_model.jsonl");
+    const DENIED: &str = include_str!("../tests/fixtures/agy/command_denied.jsonl");
 
     fn events(recording: &str, cwd: &str) -> Vec<Event> {
         let mut stream = Stream::new(cwd);
@@ -644,6 +676,37 @@ mod tests {
         assert_eq!(parse_time("tomorrow"), None);
     }
 
+    #[test]
+    fn a_command_agy_wasnt_allowed_to_run_is_explained_not_silent() {
+        // Recorded: agy ended the turn "successfully" with no answer after a denial.
+        let all = events(DENIED, "C:\\work");
+        let Some(Event::Completed { text }) = all.last() else {
+            panic!("{all:?}");
+        };
+        assert!(text.contains("not allowed to do: command"), "{text}");
+        assert!(text.contains("settings.json"), "{text}");
+    }
+
+    #[test]
+    fn the_cards_own_commands_are_allowed_for_the_session_only() {
+        let mut req = request(Permission::Edit);
+        req.commands = vec!["npm test".into(), "cargo test -p x".into()];
+        let args: Vec<String> = arguments(&req, None)
+            .unwrap()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = args.iter().position(|a| a == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&args[at + 1]).unwrap();
+        assert_eq!(
+            settings["permissions"]["allow"],
+            serde_json::json!(["command(npm test)", "command(cargo test -p x)"])
+        );
+        // Nothing to allow, nothing passed.
+        let plain = arguments(&request(Permission::Edit), None).unwrap();
+        assert!(!plain.iter().any(|a| a == "--settings"));
+    }
+
     fn request(permission: Permission) -> RunRequest {
         RunRequest {
             prompt: "- do it".into(),
@@ -652,6 +715,7 @@ mod tests {
             permission,
             resume: Some("abc".into()),
             timeout: Duration::from_secs(1),
+            commands: Vec::new(),
         }
     }
 
