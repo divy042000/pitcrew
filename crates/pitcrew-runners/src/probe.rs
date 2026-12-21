@@ -81,7 +81,7 @@ pub async fn probe_cli(cli: &str, configured: Option<&Path>) -> Probe {
         .and_then(|(ok, text)| ok.then(|| text.lines().next().unwrap_or_default().to_string()));
     let status: Option<&[&str]> = match cli {
         "codex" => Some(&["login", "status"]),
-        "agy" => Some(&["usage"]),
+        "agy" => Some(&["login", "--status"]),
         // Claude Code has no status command we can rely on.
         _ => None,
     };

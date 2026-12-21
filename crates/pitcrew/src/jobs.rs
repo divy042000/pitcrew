@@ -1829,9 +1829,15 @@ impl JobManager {
             j.risk_reasons = reasons;
             j.session_id = outcome.session_id;
             j.usage = outcome.usage;
-            j.summary = forbidden
-                .or(outcome.final_text)
-                .map(|t| clip(&t, SUMMARY_CHARS));
+            let said = forbidden.or(outcome.final_text);
+            // A worker that stops without a word leaves nothing to read; say why it failed.
+            let note = (status == JobStatus::Failed).then(|| failure_note(&results, changes.len()));
+            j.summary = match (said.filter(|t| !t.trim().is_empty()), note) {
+                (Some(said), Some(note)) => Some(format!("{said}\n\npitcrew: {note}")),
+                (Some(said), None) => Some(said),
+                (None, note) => note,
+            }
+            .map(|t| clip(&t, SUMMARY_CHARS));
         })?;
         if status == JobStatus::Succeeded {
             self.auto_merge(job.id, card).await;
@@ -2483,5 +2489,24 @@ fn redact_strings(value: &mut Value) {
             .filter(|(key, _)| !matches!(key.as_str(), "type" | "code"))
             .for_each(|(_, v)| redact_strings(v)),
         _ => {}
+    }
+}
+
+/// Why a change failed its checks, in a line a person can act on.
+fn failure_note(results: &[CommandResult], changed_files: usize) -> String {
+    let nothing = if changed_files == 0 {
+        "the worker changed no files; "
+    } else {
+        ""
+    };
+    match results.iter().find(|r| r.exit != Some(0)) {
+        Some(r) => {
+            let code = r
+                .exit
+                .map_or_else(|| "no exit code".into(), |c| format!("exit {c}"));
+            let tail = r.tail.lines().next().unwrap_or_default();
+            format!("{nothing}the check `{}` failed ({code}): {tail}", r.cmd)
+        }
+        None => format!("{nothing}the change was refused"),
     }
 }

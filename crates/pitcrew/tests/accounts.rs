@@ -130,3 +130,36 @@ fn two_accounts_of_one_vendor_are_not_an_independent_check() {
         loaded.warnings
     );
 }
+
+#[test]
+fn an_antigravity_account_is_a_runner_with_the_agy_driver() {
+    let text = "[runners.agy-work]\nenabled = true\ndriver = \"agy\"\npath = \"/a/agy\"\nenv = { P = \"w\" }\n\
+                [runners.agy-home]\nenabled = true\ndriver = \"agy\"\npath = \"/a/agy\"\nenv = { P = \"h\" }\n";
+    let loaded = Config::from_toml(text).unwrap();
+    assert_eq!(
+        loaded.config.vendor("agy-work"),
+        "google",
+        "no vendor line needed"
+    );
+    assert!(loaded.config.workers().contains(&"agy-home".to_string()));
+    assert_eq!(loaded.warnings.len(), 0, "{:?}", loaded.warnings);
+    let runners = commands::runners(&loaded.config);
+    let names: Vec<&str> = runners.iter().map(|r| r.name()).collect();
+    // The built-in agy is on by default too.
+    assert!(
+        names.contains(&"agy-work") && names.contains(&"agy-home") && names.contains(&"agy"),
+        "{names:?}"
+    );
+    // The same path and env twice is one account.
+    let same = text.replace("\"h\"", "\"w\"");
+    assert!(
+        Config::from_toml(&same)
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|w| w.contains("one account"))
+    );
+    // Only agy can be a driver, and not under a built-in name.
+    assert!(Config::from_toml("[runners.x]\ndriver = \"other\"\n").is_err());
+    assert!(Config::from_toml("[runners.codex]\ndriver = \"agy\"\n").is_err());
+}

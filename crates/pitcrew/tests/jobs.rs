@@ -571,3 +571,20 @@ async fn a_merge_is_remembered_and_five_of_them_become_a_hint() {
     let seen = author.requests.lock().unwrap();
     assert!(seen[0].prompt.contains(hint), "{}", seen[0].prompt);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_changes_nothing_says_why_the_job_failed() {
+    let (_dir, jobs) = project("", vec![FakeRunner::succeeding("codex", "")]);
+    jobs.create_card(&card("F-9", "git cat-file -e HEAD:out.txt"))
+        .unwrap();
+    let id = jobs.delegate("F-9", "codex", None).unwrap().id;
+    let job = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(job.status, JobStatus::Failed);
+    let summary = job.summary.unwrap_or_default();
+    assert!(summary.contains("changed no files"), "{summary}");
+    assert!(
+        summary.contains("git cat-file -e HEAD:out.txt"),
+        "{summary}"
+    );
+    assert!(summary.contains("exit 128"), "{summary}");
+}

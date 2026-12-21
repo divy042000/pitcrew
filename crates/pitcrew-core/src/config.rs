@@ -42,6 +42,10 @@ pub struct RunnerConfig {
     /// Jobs it may run at once.
     #[serde(default = "default_parallel")]
     pub max_parallel: u32,
+    /// Run this runner with a CLI pitcrew knows, under another name. Only `"agy"`:
+    /// one runner per Antigravity account, each with its own `path` and `env`.
+    #[serde(default)]
+    pub driver: Option<String>,
     /// Command for a runner that isn't built in.
     #[serde(default)]
     pub command: Option<Vec<String>>,
@@ -84,6 +88,7 @@ impl Default for RunnerConfig {
             path: None,
             max_parallel: default_parallel(),
             command: None,
+            driver: None,
             vendor: None,
             env: BTreeMap::new(),
         }
@@ -556,14 +561,20 @@ impl Config {
     /// a second one adds nothing and its usage window would be wrong.
     #[must_use]
     pub fn check_accounts(&self) -> Vec<String> {
-        type Same<'a> = (&'a BTreeMap<String, String>, &'a Option<Vec<String>>);
+        type Same<'a> = (
+            &'a BTreeMap<String, String>,
+            &'a Option<Vec<String>>,
+            &'a Option<String>,
+            &'a Option<PathBuf>,
+        );
         let mut seen: BTreeMap<Same<'_>, &str> = BTreeMap::new();
         let mut warnings = Vec::new();
         for (name, runner) in &self.runners {
             if runner.enabled != Some(true) {
                 continue;
             }
-            if let Some(first) = seen.insert((&runner.env, &runner.command), name) {
+            let key = (&runner.env, &runner.command, &runner.driver, &runner.path);
+            if let Some(first) = seen.insert(key, name) {
                 warnings.push(format!(
                     "runners.{first} and runners.{name} run the same command with the same env, \
                      so they are one account; give each its own sign-in folder in `env`"
@@ -582,7 +593,11 @@ impl Config {
         }
         self.runners
             .get(cli)
-            .and_then(|r| r.vendor.clone())
+            .and_then(|r| {
+                r.vendor
+                    .clone()
+                    .or_else(|| (r.driver.as_deref() == Some("agy")).then(|| "google".to_string()))
+            })
             .unwrap_or_else(|| cli.to_string())
     }
 
@@ -688,7 +703,15 @@ impl Config {
             {
                 return invalid(format!("runners.{name}.env.{var} is refused: {why}"));
             }
+            if let Some(driver) = &runner.driver
+                && (driver != "agy" || BUILT_IN_CLIS.contains(&name.as_str()))
+            {
+                return invalid(format!(
+                    "runners.{name}.driver must be \"agy\" and only for a runner you name yourself"
+                ));
+            }
             if !BUILT_IN_CLIS.contains(&name.as_str())
+                && runner.driver.is_none()
                 && runner.command.as_ref().is_none_or(Vec::is_empty)
             {
                 return invalid(format!(

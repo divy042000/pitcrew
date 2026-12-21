@@ -269,17 +269,17 @@ window, so one account running out of room does not slow the other.
 ```toml
 [runners.agy-work]
 enabled = true
-vendor = "google"
+driver = "agy"            # run it with pitcrew's Antigravity support
+path = "/path/to/agy"    # only if agy isn't on PATH
 max_parallel = 2
-command = ["my-agy-wrapper"]
-env = { AGY_PROFILE = "/home/me/.agy-work" }
+env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-work" }
 
 [runners.agy-home]
 enabled = true
-vendor = "google"
+driver = "agy"
+path = "/path/to/agy"
 max_parallel = 2
-command = ["my-agy-wrapper"]
-env = { AGY_PROFILE = "/home/me/.agy-home" }
+env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-home" }
 
 [org.sde]
 kind = "engineer"
@@ -291,16 +291,16 @@ reports_to = "lead"
   lives. Names that look like secrets (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`,
   `AUTH`) and `PATH` are refused. pitcrew never reads or copies a login; you sign
   in to each account with the CLI itself, in its own profile folder.
-- The variable that picks a profile depends on the CLI. Check its documentation;
-  pitcrew does not guess it.
+- Which variable makes `agy` use another sign-in folder isn't documented in `agy --help`, so
+  pitcrew does not guess it. Until you know it, two runners would share one login, and `pitcrew
+  doctor` warns when two are identical. Sign each account in with `agy login` yourself.
 - A card goes to the first account in the staff list that has room in its window.
   Accounts are chosen **when a job starts**. A job that hits a limit pauses and
   resumes on **the same account**; it is never moved to another one.
 - Two runners with the same command and the same `env` are one account.
   `pitcrew doctor` warns about this.
-- Built-in CLI names (`claude`, `codex`, `agy`) can't carry `env`. Until pitcrew
-  has a built-in Antigravity runner, each account is a custom runner whose
-  `command` speaks the [line protocol](adding-a-cli.md).
+- `driver = "agy"` is the only driver so far. A runner with another CLI can still be a
+  custom runner whose `command` speaks the [line protocol](adding-a-cli.md).
 
 Check the provider's terms before you spread work across accounts. Using
 accounts you own, each for its own work, is yours to decide. Using several to get
@@ -317,15 +317,14 @@ hub = "codex"
 
 [runners.agy-work]
 enabled = true
-vendor = "google"
-command = ["my-agy-wrapper"]
-env = { AGY_PROFILE = "/home/me/.agy-work" }
+driver = "agy"
+path = "/path/to/agy"
 
 [runners.agy-home]
 enabled = true
-vendor = "google"
-command = ["my-agy-wrapper"]
-env = { AGY_PROFILE = "/home/me/.agy-home" }
+driver = "agy"
+path = "/path/to/agy"
+env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-home" }
 
 [org.cto]
 kind = "principal"
@@ -382,3 +381,23 @@ when a change starts waiting.
   time to reset) and the attempts and tokens of the last 24 hours. Amounts are
   tokens, not money.
 - **Undo:** a merged change has an **Undo** button, the same as `pitcrew undo`.
+
+## Antigravity (`agy`) as a worker
+
+Antigravity is a built-in worker. If `agy` isn't on PATH (on Windows it installs
+to `%LOCALAPPDATA%\agy\bin\agy.exe`), tell pitcrew where it is:
+
+```toml
+[runners.agy]
+path = "C:/Users/you/AppData/Local/agy/bin/agy.exe"
+```
+
+pitcrew runs `agy --print` with `--output-format stream-json`, in plan mode for
+read-only work and `accept-edits` for builds. It resumes a paused job with
+`--conversation <id>`. Name a model in your org chart, for example
+`staff = ["agy:gemini-4-hydrogen-low"]`; `agy models` lists the ids. A wrong id
+fails the job and shows the list. Run `pitcrew doctor` to check the sign-in; to sign in, run
+`agy login` yourself, since pitcrew never touches your login. A task too long for a
+command line is passed as a file. `agy`'s output format was recorded from version 1.6.1;
+lines pitcrew doesn't know are kept as raw events, and a run that ends without a result
+is reported as a failure.

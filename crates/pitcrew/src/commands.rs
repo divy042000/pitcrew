@@ -16,7 +16,7 @@ use pitcrew_core::trust::trust;
 use pitcrew_core::{Autonomy, CardKind, Config, JobStatus, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::probe::probe_cli;
-use pitcrew_runners::{ExternalRunner, Runner, SignedIn};
+use pitcrew_runners::{AgyRunner, ExternalRunner, Runner, SignedIn};
 use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
@@ -183,24 +183,36 @@ pub fn init(dir: &Path, hub: Option<&str>, background: bool, out: &mut impl Writ
 }
 
 /// Workers this build can actually run. Real runners arrive with later releases.
-const RUNNERS_AVAILABLE: [&str; 0] = [];
+const RUNNERS_AVAILABLE: [&str; 1] = ["agy"];
 
-/// External workers named in the configuration: runners that have a `command`
-/// and are turned on. Built-in CLIs join them once their runners exist.
+/// Workers this build can run: Antigravity (`agy`) when it is turned on, and
+/// external runners that have a `command`
+/// and are turned on. Codex and Claude Code join them once their runners exist.
 #[must_use]
 pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
-    config
+    let settings = config.runner("agy");
+    let agy = (settings.enabled == Some(true)).then(|| {
+        let runner = AgyRunner::new("agy", settings.path.clone()).with_env(settings.env.clone());
+        Arc::new(runner) as Arc<dyn Runner>
+    });
+    let others = config
         .runners
         .iter()
         .filter(|(name, settings)| {
             !BUILT_IN_CLIS.contains(&name.as_str()) && settings.enabled == Some(true)
         })
         .filter_map(|(name, settings)| {
+            if settings.driver.as_deref() == Some("agy") {
+                let runner = AgyRunner::new(name.clone(), settings.path.clone())
+                    .with_env(settings.env.clone());
+                return Some(Arc::new(runner) as Arc<dyn Runner>);
+            }
             let argv = settings.command.clone().filter(|argv| !argv.is_empty())?;
             let runner = ExternalRunner::new(name.clone(), argv).with_env(settings.env.clone());
             Some(Arc::new(runner) as Arc<dyn Runner>)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    agy.into_iter().chain(others).collect()
 }
 
 /// A stand-in worker for tests: speaks the line protocol and, with `write`,
@@ -304,6 +316,10 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
         }
     }
     for (name, settings) in &config.runners {
+        if settings.driver.as_deref() == Some("agy") && !BUILT_IN_CLIS.contains(&name.as_str()) {
+            problems += check_agy_account(name, settings, out).await?;
+            continue;
+        }
         let Some(argv) = settings.command.as_ref().filter(|a| !a.is_empty()) else {
             continue;
         };
@@ -792,4 +808,45 @@ pub fn fake_notify(file: &Path) -> Result<()> {
     );
     fs::write(file, text)?;
     Ok(())
+}
+
+/// Checks one Antigravity account runner. Returns how many problems it found.
+async fn check_agy_account(
+    name: &str,
+    settings: &pitcrew_core::config::RunnerConfig,
+    out: &mut impl Write,
+) -> Result<u32> {
+    if settings.enabled != Some(true) {
+        writeln!(out, "off   {name}: Antigravity account, turned off")?;
+        return Ok(0);
+    }
+    let runner =
+        AgyRunner::new(name.to_string(), settings.path.clone()).with_env(settings.env.clone());
+    let probe = runner.probe().await;
+    if !probe.installed {
+        writeln!(
+            out,
+            "FAIL  {name}: agy not found; set runners.{name}.path to agy's full path"
+        )?;
+        return Ok(1);
+    }
+    let version = probe.version.unwrap_or_default();
+    match probe.signed_in {
+        SignedIn::No => {
+            writeln!(
+                out,
+                "FAIL  {name}: agy {version}, not signed in; run `agy login` for this account"
+            )?;
+            return Ok(1);
+        }
+        SignedIn::Yes => writeln!(
+            out,
+            "ok    {name}: Antigravity account, agy {version}, signed in"
+        )?,
+        SignedIn::Unknown => writeln!(
+            out,
+            "ok    {name}: Antigravity account, agy {version}, sign-in not checked"
+        )?,
+    }
+    Ok(0)
 }
