@@ -1,6 +1,6 @@
 //! Runs cards as jobs: queue, worktree, worker, acceptance commands, result.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -227,6 +227,26 @@ pub struct JobResult {
     pub reviews: Vec<Review>,
 }
 
+/// Releases a runner's terminal slot when the run ends.
+struct SlotGuard {
+    jobs: Arc<JobManager>,
+    cli: String,
+    n: u32,
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        let mut taken = self
+            .jobs
+            .taken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(slots) = taken.get_mut(&self.cli) {
+            slots.remove(&self.n);
+        }
+    }
+}
+
 /// Runs and tracks jobs for one repository.
 pub struct JobManager {
     repo: Repo,
@@ -243,6 +263,10 @@ pub struct JobManager {
     /// When the hub last called a tool, in milliseconds. Background work waits
     /// for it to have been quiet.
     hub_seen_ms: AtomicU64,
+    /// Which hub client asked for the work.
+    hub_client: Mutex<Option<String>>,
+    /// Terminal slot numbers currently held, per runner name.
+    taken: Mutex<BTreeMap<String, BTreeSet<u32>>>,
     /// The charter as it was when this process started. Autonomy only counts
     /// while the approved charter is still exactly this one.
     charter: Option<String>,
@@ -282,8 +306,37 @@ impl JobManager {
             limited: Mutex::default(),
             windows: Mutex::default(),
             hub_seen_ms: AtomicU64::new(now_ms()),
+            hub_client: Mutex::default(),
+            taken: Mutex::default(),
             charter,
         }))
+    }
+
+    /// Records which hub client is connected, so new jobs record who asked for them.
+    pub fn set_hub_client(&self, name: &str) {
+        *self
+            .hub_client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(name.to_string());
+    }
+
+    fn hub_client(&self) -> Option<String> {
+        self.hub_client
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn take_slot(self: &Arc<Self>, cli: &str) -> SlotGuard {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let slots = taken.entry(cli.to_string()).or_default();
+        let n = (1..=u32::MAX).find(|n| !slots.contains(n)).unwrap_or(1);
+        slots.insert(n);
+        SlotGuard {
+            jobs: Arc::clone(self),
+            cli: cli.to_string(),
+            n,
+        }
     }
 
     fn brain(&self) -> PathBuf {
@@ -422,6 +475,7 @@ impl JobManager {
         job.model = model;
         job.purpose = Purpose::Review;
         job.reviews_job = Some(target.id);
+        job.delegated_by = self.hub_client();
         self.store.insert(&job)?;
         self.note(
             &job,
@@ -458,9 +512,12 @@ impl JobManager {
         let Some(_permit) = self.turn(&job.cli, &mut cancelled).await? else {
             return self.finish(job.id, |j| j.status = JobStatus::Cancelled);
         };
-        let job = self
-            .store
-            .update(job.id, |j| j.status = JobStatus::Running)?;
+        let slot = self.take_slot(&job.cli);
+        let job = self.store.update(job.id, |j| {
+            j.status = JobStatus::Running;
+            j.started_ms = Some(now_ms());
+            j.slot = Some(slot.n);
+        })?;
         let outcome = self
             .work(&job, &card, &worktree, runner, &mut cancelled)
             .await?;
@@ -804,6 +861,7 @@ impl JobManager {
         job.feedback = feedback;
         job.purpose = purpose;
         job.role = role;
+        job.delegated_by = self.hub_client();
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
 
@@ -1452,12 +1510,15 @@ impl JobManager {
                     None => self.checkout(&card, job.attempt)?,
                 },
             };
+            let slot = self.take_slot(&job.cli);
             // Another pitcrew may have picked up the same paused job.
             let mut claimed = true;
             job = self.store.update(job.id, |j| {
                 claimed = matches!(j.status, JobStatus::Queued | JobStatus::Paused);
                 if claimed {
                     j.status = JobStatus::Running;
+                    j.started_ms = Some(now_ms());
+                    j.slot = Some(slot.n);
                     j.resume_at_ms = None;
                     j.worktree = Some(worktree.path.clone());
                     j.branch = Some(worktree.branch.clone());

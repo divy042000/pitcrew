@@ -618,3 +618,27 @@ async fn a_worker_that_declines_does_not_produce_a_successful_job() {
     assert!(summary.contains("I cannot do this task."), "{summary}");
     assert!(summary.contains("nothing to merge"), "{summary}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parallel_jobs_get_distinct_slots_and_started_ms() {
+    let (_dir, jobs) = project("[runners.codex]\nmax_parallel = 2\n", vec![slow("codex")]);
+    jobs.create_card(&card("S-1", CHECK)).unwrap();
+    jobs.create_card(&card("S-2", CHECK)).unwrap();
+
+    let first = jobs.delegate("S-1", "codex", None).unwrap().id;
+    let second = jobs.delegate("S-2", "codex", None).unwrap().id;
+
+    let a = until(&jobs, first, JobStatus::Running).await;
+    let b = until(&jobs, second, JobStatus::Running).await;
+    assert!(a.started_ms.is_some());
+    assert!(b.started_ms.is_some());
+
+    let mut slots = [a.slot.unwrap(), b.slot.unwrap()];
+    slots.sort_unstable();
+    assert_eq!(slots, [1, 2]);
+
+    jobs.cancel(first).unwrap();
+    jobs.cancel(second).unwrap();
+    until(&jobs, first, JobStatus::Cancelled).await;
+    until(&jobs, second, JobStatus::Cancelled).await;
+}
