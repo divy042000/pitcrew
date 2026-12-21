@@ -1,7 +1,7 @@
 # Install
 
-> **Status:** there is no release yet, and pitcrew can't run a real worker CLI yet. Building from
-> source is only useful if you want to help develop it.
+> **Status:** there is no release yet. Antigravity works as a worker; Codex and Claude workers are
+> not built. Building from source is only useful if you want to try it or help develop it.
 
 You need git and a Rust toolchain.
 

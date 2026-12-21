@@ -44,4 +44,4 @@ relying on `agy` as a worker.
 4. Ask it to read each finished change with `job_diff` and merge the correct ones with `job_apply`.
    A high-risk change is never merged by the hub; run `pitcrew apply <job>` yourself.
 
-> The built-in Antigravity worker isn't available yet.
+> The built-in Antigravity worker is available: turn it on with `[runners.agy]` in `pitcrew.toml`.

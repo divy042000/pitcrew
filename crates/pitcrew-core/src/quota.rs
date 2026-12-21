@@ -119,9 +119,14 @@ pub fn weigh(usage: &Usage, weight: f64) -> f64 {
     let input = usage.input_tokens.unwrap_or(0) as f64;
     let cached = usage.cache_read_tokens.unwrap_or(0) as f64;
     let output = usage.output_tokens.unwrap_or(0) as f64;
-    // Some CLIs count cached tokens inside the input count, some beside it; the
-    // inside reading never lets the uncached part go below zero.
-    let uncached = (input - cached).max(0.0);
+    // Some CLIs count cached tokens inside the input count, some beside it. Cached
+    // tokens can't outnumber the input they are part of, so when they do (real
+    // Antigravity runs report 19366 input beside 30981 cached) they are beside it.
+    let uncached = if cached > input {
+        input
+    } else {
+        input - cached
+    };
     (uncached + 0.1 * cached + 5.0 * output) * weight
 }
 
@@ -220,5 +225,18 @@ mod tests {
         assert!((weigh(&usage, 1.0) - 1140.0).abs() < 1e-9);
         assert!((weigh(&usage, 2.0) - 2280.0).abs() < 1e-9);
         assert!(weigh(&Usage::default(), 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cached_tokens_that_outnumber_the_input_are_counted_beside_it() {
+        // Recorded from a real Antigravity run: the QA pass of Phase 7.
+        let usage = Usage {
+            input_tokens: Some(19366),
+            output_tokens: Some(595),
+            cache_read_tokens: Some(30981),
+            ..Usage::default()
+        };
+        // 19366 + 3098.1 + 2975, not 0 + 3098.1 + 2975.
+        assert!((weigh(&usage, 1.0) - 25439.1).abs() < 1e-6);
     }
 }

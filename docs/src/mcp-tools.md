@@ -1,6 +1,7 @@
 # MCP tool reference
 
-> **Status:** built and tested against a fake worker. No real worker CLI is supported yet.
+> **Status:** built and tested against a fake worker, and run against real Antigravity (`agy`)
+> workers. Codex and Claude workers are not built.
 
 These are the tools pitcrew gives the hub. A refused request comes back as a tool error that
 says why.
@@ -9,7 +10,7 @@ says why.
 |---|---|---|
 | `card_create` | a task card (see `pitcrew schema card`) | the card id |
 | `delegate` | `card_id`, `cli`, optional `model`, `role` and `retry_of`. Give `cli` or `role`, not both | a `job_id`, at once; with `retry_of` (a rejected or failed job), the worker is told why that attempt was not accepted |
-| `job_wait` | `job_id`, optional `timeout_s` (at most 50) | the job's status |
+| `job_wait` | `job_id`, optional `timeout_s` (at most `[mcp] wait_s`, 50 by default, up to 300) | the job's status |
 | `inbox_list` | none | jobs waiting for approval |
 | `job_result` | `job_id` | summary, diff size, acceptance results, usage |
 | `job_diff` | `job_id`, optional `path` and `page` | the unified diff, one page at a time |

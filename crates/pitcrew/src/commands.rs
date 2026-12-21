@@ -390,18 +390,25 @@ pub fn stats(dir: &Path, out: &mut impl Write) -> Result<()> {
         usage_section(&windows, out)?;
         return Ok(());
     }
+    let rows = summarize(&entries);
+    let model_width = rows
+        .iter()
+        .map(|r| r.model.as_deref().unwrap_or("default").len())
+        .max()
+        .unwrap_or(0)
+        .max(16);
     writeln!(
         out,
-        "{:<8}  {:<16}  {:<13}  {:>8}  {:>6}  {:>8}  TOKENS/ACCEPTED",
+        "{:<8}  {:<model_width$}  {:<13}  {:>8}  {:>6}  {:>8}  TOKENS/ACCEPTED",
         "CLI", "MODEL", "DIFFICULTY", "ATTEMPTS", "PASSED", "ACCEPTED"
     )?;
-    for row in summarize(&entries) {
+    for row in rows {
         let passed = (row.passed * 100)
             .checked_div(row.attempts)
             .map_or_else(|| "-".to_string(), |p| format!("{p}%"));
         writeln!(
             out,
-            "{:<8}  {:<16}  {:<13}  {:>8}  {:>6}  {:>8}  {}",
+            "{:<8}  {:<model_width$}  {:<13}  {:>8}  {:>6}  {:>8}  {}",
             row.cli,
             row.model.as_deref().unwrap_or("default"),
             row.difficulty.as_deref().unwrap_or("-"),

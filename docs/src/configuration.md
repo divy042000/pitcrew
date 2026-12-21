@@ -82,7 +82,7 @@ staff = ["agy:your-strong-model"]
 reports_to = "lead"
 ```
 
-The `[routing]` section is read but not used until automatic routing is built.
+A role's `staff` list says who does its cards. With `[routing] learned = true`, pitcrew picks among a role's staff by how each has done so far; otherwise it takes the first with room.
 
 ## Charter and autonomy
 

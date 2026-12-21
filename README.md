@@ -4,9 +4,10 @@
 other AI coding CLIs build it in parallel, on the developer's own computer, with every step
 logged.**
 
-> **Status: early development (December 2026).** pitcrew can't run a real worker CLI yet and
-> has no release. The setup commands, job engine and hub tools are built and tested against a
-> fake worker. See the [roadmap](#what-is-on-the-pitcrew-roadmap).
+> **Status: early development (December 2026).** There is no release yet. Antigravity (`agy`)
+> works as a built-in worker and was run end to end on Gemini models; Codex as a worker and
+> Claude as a worker are not built. The job engine and hub tools are also tested against a fake
+> worker. See the [roadmap](#what-is-on-the-pitcrew-roadmap).
 
 ## Quick facts
 
@@ -54,7 +55,8 @@ per day without buying more subscriptions.
 pitcrew solves three problems that come up when using several AI coding tools:
 
 1. **Usage limits stop work.** Each subscription has its own limits. When one tool runs out,
-   work usually stops. pitcrew moves the work to another tool instead.
+   work usually stops. pitcrew pauses a running job and resumes it on the same tool when the
+   limit resets, and sends new cards to a tool that still has room.
 2. **Expensive models do cheap work.** Developers often use their strongest model for every
    task. pitcrew keeps the strongest model for planning and review, and sends routine tasks to
    cheaper models.
@@ -130,8 +132,9 @@ pitcrew saves money and usage in four ways:
    Easy cards go to cheaper models.
 2. **Spread across subscriptions.** Work is shared across all the developer's subscriptions,
    each with its own usage limits, instead of using up one.
-3. **Automatic failover.** When one CLI reaches its usage limit, pitcrew moves the waiting work
-   to another CLI.
+3. **Pause and resume.** When one CLI reaches its usage limit, pitcrew pauses its job and
+   resumes it on the same CLI, and the same account, when the limit resets. New cards that have
+   not started can go to another CLI.
 4. **Smaller context.** Each worker gets one small card and searches the brain for what it
    needs, and the hub gets short reports instead of full transcripts. Both use fewer tokens.
 
@@ -140,8 +143,8 @@ pitcrew saves money and usage in four ways:
 | CLI | As hub | As worker |
 |---|---|---|
 | Claude Code | Planned for v0.1 | Opt-in, off by default, pending a terms check |
-| Codex CLI | Planned for v0.2 | Planned for v0.1 |
-| Antigravity CLI | Planned for v0.2 | Planned for v0.2 |
+| Codex CLI | Hub setup is documented; not run against a real Codex yet | Not built yet |
+| Antigravity CLI | Hub setup is documented; not run as a hub yet | Built in, and run on real Gemini models |
 
 More CLIs and local models (through Ollama) may be added later.
 
@@ -177,8 +180,8 @@ following combination:
 
 - **The developer chooses the hub.** Any of the supported CLIs can be the planner.
 - **Cross-vendor review.** Work is always checked by a different vendor's model.
-- **Usage-aware routing.** Tasks go to a CLI based on difficulty and remaining usage, with
-  automatic failover.
+- **Usage-aware routing.** Tasks go to a CLI based on difficulty and remaining usage; a running
+  job that hits a limit pauses and resumes on the same CLI.
 - **A shared brain.** One searchable project memory for every CLI.
 - **A full audit log.** Every step is recorded and tied to a git commit.
 
@@ -191,8 +194,8 @@ ships as a single binary.
 
 pitcrew is in early development as of December 2026. The task card format, configuration, job
 engine, git worktree handling, hub tools, setup commands, risk rating, usage-limit pausing and a
-local dashboard are built and tested against a fake worker. It can't run a real worker CLI yet,
-and there is no release.
+local dashboard are built. Antigravity runs as a real worker; Codex and Claude workers are not
+built. There is no release.
 
 ## What commands does pitcrew have?
 
@@ -208,6 +211,10 @@ These commands exist in the code today. None can be installed until there is a r
 | `pitcrew apply <job>` | Merges one job's change into your branch. High-risk changes can only be merged this way. |
 | `pitcrew undo <job>` | Takes a merged change back out of your branch with a new commit. Only you can run it. |
 | `pitcrew digest` | Shows what needs you and what happened lately. |
+| `pitcrew autonomy`, `flag`, `charter` | Show which kinds of work may merge by themselves, mark a merged change as wrong, and approve what agents may do on their own. |
+| `pitcrew sync-instructions` | Writes the shared conventions into `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`. |
+| `pitcrew unpause <epic>` | Lets an epic that failed too often start work again. |
+| `pitcrew schema <name>` | Prints the JSON Schema of a pitcrew file format, such as `card`. |
 | `pitcrew pause` and `pitcrew resume` | Stop new jobs from starting, and let them start again. |
 | `pitcrew dashboard` | Opens a page on your own computer with jobs, results and the org chart, where you can merge, reject and pause. |
 | `pitcrew logs`, `config check`, `gc` | Print the run log, check `pitcrew.toml`, and remove old worktrees. |
@@ -253,4 +260,4 @@ projects. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 - **Git worktree:** a separate working copy of the same git repository, so parallel jobs don't
   collide.
 - **PRD (product requirements document):** a document describing what to build and why.
-- **Failover:** moving work to another CLI when one reaches its usage limit.
+- **Pause and resume:** when a CLI reaches its usage limit, its running job pauses and continues on the same CLI when the limit resets. pitcrew never moves started work to another CLI.

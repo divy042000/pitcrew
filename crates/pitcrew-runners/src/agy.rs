@@ -97,6 +97,17 @@ pub fn arguments(
         }
         None => request.prompt.clone(),
     };
+    // Headless agy ends its whole turn, with no result, the first time it tries a command
+    // it was not allowed. Found when a worker listed a folder with a shell command.
+    let prompt = if request.commands.is_empty() {
+        prompt
+    } else {
+        format!(
+            "{prompt}\n\nShell commands: only these can run: {}. Any other command ends your \
+             turn with no result, so explore with list_dir, find_by_name, grep_search and read_file instead.",
+            request.commands.join("; ")
+        )
+    };
     // Attached with `=`, so a prompt that starts with a dash is still a prompt.
     args.push(format!("-p={prompt}").into());
     if let Some(model) = &request.model {
@@ -705,6 +716,18 @@ mod tests {
         // Nothing to allow, nothing passed.
         let plain = arguments(&request(Permission::Edit), None).unwrap();
         assert!(!plain.iter().any(|a| a == "--settings"));
+    }
+
+    #[test]
+    fn the_worker_is_told_which_commands_can_run_so_it_does_not_end_its_turn() {
+        let mut req = request(Permission::Edit);
+        req.commands = vec!["npm test".into()];
+        let args = arguments(&req, None).unwrap();
+        let prompt = args[0].to_string_lossy().into_owned();
+        assert!(prompt.contains("only these can run: npm test"), "{prompt}");
+        assert!(prompt.contains("list_dir"), "{prompt}");
+        let plain = arguments(&request(Permission::Edit), None).unwrap();
+        assert!(!plain[0].to_string_lossy().contains("Shell commands"));
     }
 
     fn request(permission: Permission) -> RunRequest {
