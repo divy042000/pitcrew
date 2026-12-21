@@ -11,3 +11,4 @@ pub mod inbox;
 pub mod jobs;
 pub mod map;
 pub mod mcp;
+pub mod preset;
