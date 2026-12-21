@@ -223,14 +223,14 @@ async fn principals_write_plan_documents_and_group_cards_into_epics() {
 async fn hub_records_connected_client_name_as_delegated_by() {
     use pitcrew_store::JobFilter;
     use rmcp::ClientHandler;
-    use rmcp::model::{ClientInfo, Implementation};
+    use rmcp::model::{ClientConfig, Implementation};
 
     #[derive(Clone, Default)]
     struct NamedClient;
 
     impl ClientHandler for NamedClient {
-        fn get_info(&self) -> ClientInfo {
-            let mut info = ClientInfo::default();
+        fn get_info(&self) -> ClientConfig {
+            let mut info = ClientConfig::default();
             info.client_info = Implementation::new("test-hub", "0.1.0");
             info
         }
