@@ -999,6 +999,67 @@
     gap: var(--sp-3) var(--sp-5);
   }
 
+  /* SETUP: Presets */
+  #presets .form-field input[type="text"] {
+    width: 100%;
+    max-width: 22rem;
+  }
+  .preset-detail-cell {
+    background: var(--surface-subtle);
+    white-space: normal;
+    word-break: break-word;
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .preset-detail-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+  }
+  .preset-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--sp-3);
+  }
+  .preset-detail-group .settings-sub {
+    margin-bottom: var(--sp-1);
+  }
+  .preset-list {
+    margin: 0;
+    padding-left: 1.2rem;
+    font-size: 0.84rem;
+    color: var(--text);
+  }
+  .preset-list li {
+    margin-bottom: 0.15rem;
+  }
+  .preset-empty-item {
+    margin: 0;
+    font-size: 0.84rem;
+  }
+  .preset-warn-line {
+    margin: 0 0 var(--sp-2);
+    padding: var(--sp-1) var(--sp-2);
+    font-size: 0.82rem;
+    color: var(--warn);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    border-radius: var(--radius-sm);
+  }
+  .preset-code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .preset-apply-note {
+    border-top: 1px solid var(--border);
+    padding-top: var(--sp-2);
+  }
+  .preset-apply-note p:last-child {
+    margin-bottom: 0;
+  }
+  .preset-cmd-line {
+    margin: 0 0 var(--sp-1);
+  }
+
   /* Review side panel */
   .backdrop {
     position: fixed;
@@ -1067,6 +1128,8 @@
     .activity-detail { flex-basis: 100%; max-width: none; }
     .activity-actions { margin-left: 0; }
     .terminals-grid, .windows-grid { grid-template-columns: 1fr; }
+    .preset-detail-cell { padding: var(--sp-2) var(--sp-3); }
+    .preset-detail-grid { grid-template-columns: 1fr; }
     .filters input[type="search"] { min-width: 0; width: 100%; }
     .review-panel { width: 100vw; border-left: none; }
   }
@@ -1258,6 +1321,40 @@
         </div>
       </section>
 
+      <section class="section" id="presets">
+        <div class="section-head">
+          <h2>Presets</h2>
+        </div>
+        <p id="presets-unavailable" class="muted" hidden>Presets need a folder on this computer. Set the PITCREW_HOME environment variable and restart the dashboard.</p>
+        <div id="presets-content" hidden>
+          <div class="card table-wrap" style="padding: 0; margin-bottom: var(--sp-4);">
+            <table id="presets-table"></table>
+          </div>
+          <p class="muted">A preset keeps your org chart, verify commands, skills, conventions and dashboard settings. It never keeps runner paths, sign-ins or job history.</p>
+          <div class="card">
+            <h3>Save this project's setup as a preset</h3>
+            <div class="form-field">
+              <label for="preset-name">Name</label>
+              <input id="preset-name" type="text" placeholder="my-preset">
+            </div>
+            <div class="form-field">
+              <label for="preset-description">Description</label>
+              <input id="preset-description" type="text" placeholder="Optional short description">
+            </div>
+            <div class="form-field">
+              <label class="check-label">
+                <input id="preset-force" type="checkbox">
+                <span>Replace it if the name exists</span>
+              </label>
+            </div>
+            <div class="form-actions">
+              <button id="preset-save" type="button" class="btn-primary">Save</button>
+            </div>
+            <div id="preset-result" class="preview-box" role="status" aria-live="polite" hidden></div>
+          </div>
+        </div>
+      </section>
+
       <section class="section">
         <div class="section-head">
           <h2>Skills</h2>
@@ -1346,6 +1443,8 @@ const DEFAULT_SETTINGS = {
 let lastState = null;
 let orgDirty = false;
 let settingsDirty = false;
+let presetDirty = false;
+let presetsForceRender = false;
 let startViewApplied = false;
 let currentSettings = { ...DEFAULT_SETTINGS, panels: DEFAULT_SETTINGS.panels.slice() };
 let draftPanels = PANEL_META.map(p => ({ id: p.id, enabled: true }));
@@ -1356,6 +1455,7 @@ let seenWaiting = null;
 let seenFailed = null;
 let seenPaused = null;
 const openReports = new Set();
+const openPresets = new Set();
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -1490,13 +1590,18 @@ function table(id, heads, rows) {
 }
 
 // Every change goes through a POST with the token in a header.
-async function post(path, body) {
+async function post(path, body, onOk) {
   const res = await fetch(path, {
     method: "POST",
     headers: { "x-pitcrew-token": token, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  setNote(res.ok ? "" : await res.text());
+  if (res.ok) {
+    setNote("");
+    if (onOk) onOk(await res.json());
+  } else {
+    setNote(await res.text());
+  }
   refresh();
   return res.ok;
 }
@@ -2219,6 +2324,233 @@ document.getElementById("settings-reset").onclick = () => {
   settingsDirty = true;
 };
 
+// SETUP: Presets
+const presetNameInput = document.getElementById("preset-name");
+const presetDescInput = document.getElementById("preset-description");
+const presetForceInput = document.getElementById("preset-force");
+const presetResultBox = document.getElementById("preset-result");
+
+for (const control of [presetNameInput, presetDescInput, presetForceInput]) {
+  const markDirty = () => { presetDirty = true; };
+  control.addEventListener("change", markDirty);
+  if (control.type === "text") control.addEventListener("input", markDirty);
+}
+
+function presetsSectionIsActive() {
+  if (presetDirty) return true;
+  const section = document.getElementById("presets");
+  const active = document.activeElement;
+  return Boolean(section && active && section.contains(active));
+}
+
+function countLabel(n, singular, plural) {
+  return n + " " + (n === 1 ? singular : plural);
+}
+
+function presetContents(p) {
+  const skills = Array.isArray(p.skills) ? p.skills.length : 0;
+  const verify = Array.isArray(p.verify_allow) ? p.verify_allow.length : 0;
+  const roles = Array.isArray(p.org_roles) ? p.org_roles.length : 0;
+  return [
+    countLabel(skills, "skill", "skills"),
+    countLabel(verify, "verify command", "verify commands"),
+    countLabel(roles, "role", "roles"),
+  ].join(", ");
+}
+
+function makePlainList(items, emptyText) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return el("p", "muted preset-empty-item", emptyText || "None");
+  const ul = el("ul", "preset-list");
+  for (const item of list) {
+    ul.appendChild(el("li", "", item));
+  }
+  return ul;
+}
+
+function buildPresetDetails(p) {
+  const box = el("div", "preset-detail-panel");
+
+  const verifyGroup = el("div", "preset-detail-group");
+  verifyGroup.appendChild(el("p", "settings-sub", "Verify commands"));
+  verifyGroup.appendChild(
+    el("p", "preset-warn-line", "These run on your computer without a sandbox.")
+  );
+  const verifyList = Array.isArray(p.verify_allow) ? p.verify_allow : [];
+  if (!verifyList.length) {
+    verifyGroup.appendChild(el("p", "muted preset-empty-item", "None"));
+  } else {
+    const ul = el("ul", "preset-list");
+    for (const cmd of verifyList) {
+      const li = document.createElement("li");
+      li.appendChild(el("code", "preset-code", cmd));
+      ul.appendChild(li);
+    }
+    verifyGroup.appendChild(ul);
+  }
+  box.appendChild(verifyGroup);
+
+  const grid = el("div", "preset-detail-grid");
+
+  const rolesGroup = el("div", "preset-detail-group");
+  rolesGroup.appendChild(el("p", "settings-sub", "Org roles"));
+  rolesGroup.appendChild(makePlainList(p.org_roles, "None"));
+
+  const runnersGroup = el("div", "preset-detail-group");
+  runnersGroup.appendChild(el("p", "settings-sub", "Runners"));
+  runnersGroup.appendChild(makePlainList(p.runners, "None"));
+
+  const skillsGroup = el("div", "preset-detail-group");
+  skillsGroup.appendChild(el("p", "settings-sub", "Skills"));
+  skillsGroup.appendChild(makePlainList(p.skills, "None"));
+
+  const includedGroup = el("div", "preset-detail-group");
+  includedGroup.appendChild(el("p", "settings-sub", "Included files"));
+  includedGroup.appendChild(makePlainList([
+    "Conventions: " + (p.has_conventions ? "included" : "not included"),
+    "Charter text: " + (p.has_charter_text ? "included" : "not included"),
+    "Dashboard settings: " + (p.has_dashboard_settings ? "included" : "not included"),
+  ]));
+
+  grid.append(rolesGroup, runnersGroup, skillsGroup, includedGroup);
+  box.appendChild(grid);
+
+  const applyGroup = el("div", "preset-detail-group preset-apply-note");
+  applyGroup.appendChild(el("p", "settings-sub", "Use on another project"));
+  const cmdP = el("p", "preset-cmd-line");
+  cmdP.appendChild(el("code", "preset-code", "pitcrew preset apply " + p.name));
+  applyGroup.appendChild(cmdP);
+  applyGroup.appendChild(
+    el(
+      "p",
+      "muted",
+      "Run this in another project folder. It shows what it will change first and never approves your charter."
+    )
+  );
+  box.appendChild(applyGroup);
+
+  return box;
+}
+
+function renderPresetResult(data) {
+  presetResultBox.textContent = "";
+  const savedHead = el("p", "settings-sub", "Saved");
+  const savedList = makePlainList(data && data.saved_items, "None");
+  const leftHead = el("p", "settings-sub", "Left out (never copied)");
+  leftHead.style.marginTop = "var(--sp-3)";
+  const leftList = makePlainList(data && data.left_out, "None");
+  presetResultBox.append(savedHead, savedList, leftHead, leftList);
+  presetResultBox.hidden = false;
+}
+
+function renderPresets(s) {
+  const unavailable = document.getElementById("presets-unavailable");
+  const content = document.getElementById("presets-content");
+  if (!s.presets_available) {
+    unavailable.hidden = false;
+    content.hidden = true;
+    return;
+  }
+  unavailable.hidden = true;
+  content.hidden = false;
+
+  const presets = Array.isArray(s.presets) ? s.presets : [];
+  const presentNames = new Set(presets.map(p => p.name));
+  for (const name of [...openPresets]) {
+    if (!presentNames.has(name)) openPresets.delete(name);
+  }
+
+  const t = document.getElementById("presets-table");
+  t.textContent = "";
+  if (!presets.length) {
+    const cell = t.insertRow().insertCell();
+    cell.colSpan = 4;
+    cell.className = "muted";
+    cell.textContent = "No presets yet.";
+    return;
+  }
+
+  const thead = document.createElement("thead");
+  const head = thead.insertRow();
+  for (const h of ["Name", "Description", "Contents", ""]) head.appendChild(el("th", "", h));
+  t.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  presets.forEach((p, idx) => {
+    const tr = tbody.insertRow();
+    const detailId = "preset-detail-" + idx;
+    const isOpen = openPresets.has(p.name);
+
+    const nameCell = tr.insertCell();
+    nameCell.appendChild(el("span", "mono", p.name));
+
+    const descCell = tr.insertCell();
+    descCell.textContent = p.description || "—";
+
+    const contentsCell = tr.insertCell();
+    contentsCell.textContent = presetContents(p);
+
+    const actionCell = tr.insertCell();
+    const wrap = el("div", "row-actions");
+    const detailsBtn = el("button", "btn-sm", "Details");
+    detailsBtn.type = "button";
+    detailsBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    detailsBtn.setAttribute("aria-controls", detailId);
+
+    const deleteBtn = el("button", "btn-sm btn-danger", "Delete");
+    deleteBtn.type = "button";
+    deleteBtn.onclick = () => {
+      if (confirm("Delete preset " + p.name + "?")) {
+        post("/api/preset", { action: "delete", name: p.name }, () => {
+          openPresets.delete(p.name);
+          presetsForceRender = true;
+        });
+      }
+    };
+
+    wrap.append(detailsBtn, deleteBtn);
+    actionCell.appendChild(wrap);
+
+    const detailRow = tbody.insertRow();
+    detailRow.id = detailId;
+    detailRow.className = "preset-detail-row";
+    detailRow.hidden = !isOpen;
+    const detailCell = detailRow.insertCell();
+    detailCell.colSpan = 4;
+    detailCell.className = "preset-detail-cell";
+    detailCell.appendChild(buildPresetDetails(p));
+
+    detailsBtn.onclick = () => {
+      const opening = detailRow.hidden;
+      detailRow.hidden = !opening;
+      detailsBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+      if (opening) openPresets.add(p.name);
+      else openPresets.delete(p.name);
+    };
+  });
+  t.appendChild(tbody);
+}
+
+document.getElementById("preset-save").onclick = async () => {
+  const payload = {
+    action: "save",
+    name: presetNameInput.value.trim(),
+    description: presetDescInput.value.trim(),
+    force: presetForceInput.checked,
+  };
+  const ok = await post("/api/preset", payload, data => {
+    renderPresetResult(data);
+    presetNameInput.value = "";
+    presetForceInput.checked = false;
+    presetDirty = false;
+    presetsForceRender = true;
+  });
+  if (!ok) {
+    presetResultBox.textContent = "";
+    presetResultBox.hidden = true;
+  }
+};
+
 // SETUP: Skills and Organisation
 const skillNameInput = document.getElementById("skillname");
 const skillTextInput = document.getElementById("skilltext");
@@ -2292,6 +2624,10 @@ function renderSetup(s) {
   skillTargets = s.skill_targets ?? [];
   if (!settingsFormIsActive()) {
     renderSettingsForm(s.settings);
+  }
+  if (presetsForceRender || !presetsSectionIsActive()) {
+    presetsForceRender = false;
+    renderPresets(s);
   }
   if (setupHasInputFocus()) return;
 
