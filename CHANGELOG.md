@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `pitcrew doctor` skips a CLI that nothing uses; `pitcrew init` writes the path of an Antigravity that is not on PATH; the MCP server names itself pitcrew and gives the hub instructions.
+- A worker that changes nothing no longer produces a successful job: it fails with "nothing to merge" and keeps the worker's own explanation.
 - Antigravity (`agy`) is allowed to run exactly the card's own check commands (headless agy otherwise refuses every command and stops), and a denied action is explained in the job summary.
 - Antigravity (`agy`) as a built-in worker, and `driver = "agy"` runners for several accounts.
 - Notifications (`[notify]`), a Diff button, and a usage view on the dashboard.

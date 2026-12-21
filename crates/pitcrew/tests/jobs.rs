@@ -556,6 +556,18 @@ async fn a_merge_is_remembered_and_five_of_them_become_a_hint() {
         jobs.wait(job, WAIT).await.unwrap();
         // The same file in every card would conflict, so merge before the next.
         jobs.apply(job, Approver::Founder).await.unwrap();
+        // Take the file out again, or the next identical write would change nothing.
+        for args in [
+            vec!["rm", "-q", "out.txt"],
+            vec!["commit", "-q", "-m", "reset"],
+        ] {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .status()
+                .unwrap();
+            assert!(ok.success());
+        }
         let lines = fs::read_to_string(&recipes).unwrap().lines().count();
         assert_eq!(lines, n);
     }
@@ -587,4 +599,22 @@ async fn a_worker_that_changes_nothing_says_why_the_job_failed() {
         "{summary}"
     );
     assert!(summary.contains("exit 128"), "{summary}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_declines_does_not_produce_a_successful_job() {
+    // Recorded with real agy: told to edit a file it was not allowed to touch, it
+    // declined and changed nothing. The check still passed, so the job looked done.
+    let (_dir, jobs) = project(
+        "",
+        vec![FakeRunner::succeeding("codex", "I cannot do this task.")],
+    );
+    jobs.create_card(&card("F-10", "git cat-file -e HEAD"))
+        .unwrap();
+    let id = jobs.delegate("F-10", "codex", None).unwrap().id;
+    let job = jobs.wait(id, WAIT).await.unwrap();
+    assert_eq!(job.status, JobStatus::Failed);
+    let summary = job.summary.unwrap_or_default();
+    assert!(summary.contains("I cannot do this task."), "{summary}");
+    assert!(summary.contains("nothing to merge"), "{summary}");
 }

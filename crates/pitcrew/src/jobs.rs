@@ -1805,6 +1805,9 @@ impl JobManager {
             }
             (!problems.is_empty()).then(|| problems.join("; "))
         };
+        // A worker that changed nothing (it declined, or the card was already true)
+        // passes every check, so without this it would look like finished work.
+        let nothing_to_merge = !tests && changes.is_empty();
         let (rated, reasons) = classify(&changes, &self.config.charter.protected);
         let rated = rated.max(card.risk);
         let results = self
@@ -1819,7 +1822,10 @@ impl JobManager {
         }
         let status = if *cancelled.borrow() {
             JobStatus::Cancelled
-        } else if forbidden.is_none() && results.iter().all(|r| r.exit == Some(0)) {
+        } else if forbidden.is_none()
+            && !nothing_to_merge
+            && results.iter().all(|r| r.exit == Some(0))
+        {
             JobStatus::Succeeded
         } else {
             JobStatus::Failed
@@ -2513,6 +2519,9 @@ fn failure_note(results: &[CommandResult], changed_files: usize) -> String {
                 .map_or_else(|| "no exit code".into(), |c| format!("exit {c}"));
             let tail = r.tail.lines().next().unwrap_or_default();
             format!("{nothing}the check `{}` failed ({code}): {tail}", r.cmd)
+        }
+        None if changed_files == 0 => {
+            "the worker changed no files, so there is nothing to merge".into()
         }
         None => format!("{nothing}the change was refused"),
     }
