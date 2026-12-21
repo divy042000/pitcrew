@@ -164,6 +164,15 @@ pub struct Job {
     /// The commit that took a merged change back out, if someone did.
     #[serde(default)]
     pub undone: Option<String>,
+    /// When the worker actually began running, milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub started_ms: Option<u64>,
+    /// Which parallel slot of its runner it ran in, counting from 1.
+    #[serde(default)]
+    pub slot: Option<u32>,
+    /// The name of the hub client that asked for it.
+    #[serde(default)]
+    pub delegated_by: Option<String>,
 }
 
 impl Job {
@@ -200,6 +209,9 @@ impl Job {
             heartbeat_ms: 0,
             merged_commit: None,
             undone: None,
+            started_ms: None,
+            slot: None,
+            delegated_by: None,
         }
     }
 
@@ -266,5 +278,20 @@ mod tests {
         for s in [JobStatus::Queued, JobStatus::Merged, JobStatus::Cancelled] {
             assert_eq!(serde_json::to_value(s).unwrap(), s.as_str());
         }
+    }
+
+    #[test]
+    fn deserializes_without_terminal_board_fields() {
+        let job = Job::new("C-1", "codex", 1);
+        let mut value = serde_json::to_value(&job).unwrap();
+        let obj = value.as_object_mut().unwrap();
+        obj.remove("started_ms");
+        obj.remove("slot");
+        obj.remove("delegated_by");
+
+        let deserialized: Job = serde_json::from_value(value).unwrap();
+        assert_eq!(deserialized.started_ms, None);
+        assert_eq!(deserialized.slot, None);
+        assert_eq!(deserialized.delegated_by, None);
     }
 }
