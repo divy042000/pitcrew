@@ -7,6 +7,7 @@ pub mod instructions;
 pub mod map;
 pub mod recipes;
 pub mod search;
+pub mod skills;
 
 use std::fs;
 use std::io;
