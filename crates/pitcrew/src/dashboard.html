@@ -4,7 +4,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pitcrew</title>
 <style>
-  :root {
+  :root,
+  :root[data-theme="light"] {
+    color-scheme: light;
     --bg: #f6f7f9;
     --surface: #ffffff;
     --surface-subtle: #f1f3f6;
@@ -23,6 +25,8 @@
     --ok: #15803d;
     --ok-bg: #ecfdf3;
     --ok-border: #bbf7d0;
+    --btn-primary-text: #ffffff;
+    --btn-primary-weight: 500;
 
     --warn: #b45309;
     --warn-bg: #fffbeb;
@@ -67,7 +71,8 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
       --bg: #0e1116;
       --surface: #161b22;
       --surface-subtle: #1c222b;
@@ -86,6 +91,8 @@
       --ok: #4ade80;
       --ok-bg: #12261a;
       --ok-border: #1d462d;
+      --btn-primary-text: #052e16;
+      --btn-primary-weight: 600;
 
       --warn: #fbbf24;
       --warn-bg: #2b2110;
@@ -116,6 +123,66 @@
     }
   }
 
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0e1116;
+    --surface: #161b22;
+    --surface-subtle: #1c222b;
+    --surface-hover: #252d39;
+    --text: #e6edf3;
+    --text-muted: #9aa6b5;
+    --text-subtle: #7f8c9d;
+    --border: #2a313c;
+    --border-strong: #3d4654;
+
+    --accent: #60a5fa;
+    --accent-soft: #17253a;
+    --accent-border: #1e3a5f;
+    --accent-text: #93c5fd;
+
+    --ok: #4ade80;
+    --ok-bg: #12261a;
+    --ok-border: #1d462d;
+    --btn-primary-text: #052e16;
+    --btn-primary-weight: 600;
+
+    --warn: #fbbf24;
+    --warn-bg: #2b2110;
+    --warn-border: #523b14;
+
+    --err: #f87171;
+    --err-bg: #2d1617;
+    --err-border: #5c2325;
+
+    --info: #60a5fa;
+    --info-bg: #142238;
+    --info-border: #243b5e;
+
+    --neutral-bg: #212731;
+    --neutral-border: #323a46;
+    --neutral-text: #c2cad6;
+
+    --diff-add-bg: #122d1d;
+    --diff-add-text: #bbf7d0;
+    --diff-del-bg: #35181a;
+    --diff-del-text: #fecaca;
+    --diff-hunk: #93c5fd;
+
+    --focus-ring: #60a5fa;
+    --backdrop: rgba(0, 0, 0, 0.58);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --shadow-panel: -8px 0 32px rgba(0, 0, 0, 0.5);
+  }
+
+  :root[data-density="compact"] {
+    --sp-1: 0.18rem;
+    --sp-2: 0.35rem;
+    --sp-3: 0.5rem;
+    --sp-4: 0.7rem;
+    --sp-5: 1rem;
+    --sp-6: 1.25rem;
+  }
+
   *, *::before, *::after { box-sizing: border-box; }
   [hidden] { display: none !important; }
 
@@ -127,6 +194,29 @@
     font: 14px/1.5 var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
+
+  :root[data-density="compact"] body {
+    font-size: 12.5px;
+    line-height: 1.38;
+  }
+  :root[data-density="compact"] h1 { font-size: 1.15rem; }
+  :root[data-density="compact"] h2 { font-size: 0.92rem; }
+  :root[data-density="compact"] h3 { font-size: 0.86rem; }
+  :root[data-density="compact"] .tile-value { font-size: 1.2rem; }
+  :root[data-density="compact"] .need-title { font-size: 0.94rem; }
+  :root[data-density="compact"] .need-goal { font-size: 0.84rem; }
+  :root[data-density="compact"] .activity-row { font-size: 0.8rem; }
+  :root[data-density="compact"] table { font-size: 0.8rem; }
+  :root[data-density="compact"] th,
+  :root[data-density="compact"] td { padding: 0.25rem 0.5rem; }
+  :root[data-density="compact"] button { padding: 0.25rem 0.55rem; font-size: 0.8rem; }
+  :root[data-density="compact"] button.btn-sm { padding: 0.16rem 0.42rem; font-size: 0.74rem; }
+  :root[data-density="compact"] input[type="text"],
+  :root[data-density="compact"] input[type="search"],
+  :root[data-density="compact"] input[type="number"],
+  :root[data-density="compact"] select,
+  :root[data-density="compact"] textarea { padding: 0.26rem 0.45rem; font-size: 0.82rem; }
+  :root[data-density="compact"] .badge { padding: 0.08rem 0.4rem; font-size: 0.7rem; }
 
   .app {
     max-width: 72rem;
@@ -251,10 +341,8 @@
   button.btn-primary {
     background: var(--ok);
     border-color: var(--ok);
-    color: #fff;
-  }
-  @media (prefers-color-scheme: dark) {
-    button.btn-primary { color: #052e16; font-weight: 600; }
+    color: var(--btn-primary-text);
+    font-weight: var(--btn-primary-weight);
   }
   button.btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--ok); }
   button.btn-danger {
@@ -274,6 +362,7 @@
 
   input[type="text"],
   input[type="search"],
+  input[type="number"],
   select,
   textarea {
     font: inherit;
@@ -291,7 +380,7 @@
     resize: vertical;
   }
 
-  /* Feedback banner */
+  /* Feedback & warning banners */
   .note-banner {
     background: var(--surface);
     border: 1px solid var(--border-strong);
@@ -301,6 +390,17 @@
     margin-bottom: var(--sp-4);
     font-size: 0.88rem;
     color: var(--text);
+    word-break: break-word;
+  }
+  .warning-banner {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    border-left: 3px solid var(--warn);
+    border-radius: var(--radius-sm);
+    padding: var(--sp-2) var(--sp-3);
+    margin-bottom: var(--sp-4);
+    font-size: 0.88rem;
+    color: var(--warn);
     word-break: break-word;
   }
 
@@ -623,29 +723,42 @@
     min-width: 4.5rem;
     flex-shrink: 0;
   }
+  .activity-card {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
   .activity-title {
     font-weight: 500;
+    flex: 1 1 10rem;
     min-width: 0;
     word-break: break-word;
   }
   .activity-worker {
     font-size: 0.8rem;
     color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .activity-detail {
     font-size: 0.8rem;
     color: var(--text-muted);
-    flex: 1 1 8rem;
+    flex: 0 1 18rem;
     min-width: 0;
+  }
+  .note-clamp {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    word-break: break-word;
   }
   .activity-actions {
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1);
     margin-left: auto;
+    flex-shrink: 0;
   }
 
   /* Panel / Card containers & Tables */
@@ -684,6 +797,25 @@
     display: inline-flex;
     gap: var(--sp-1);
     flex-wrap: wrap;
+  }
+  #jobs th:nth-child(1),
+  #jobs td:nth-child(1):not([colspan]) {
+    white-space: nowrap;
+  }
+  #jobs th:nth-child(2),
+  #jobs td:nth-child(2):not([colspan]) {
+    width: 100%;
+    min-width: 10rem;
+  }
+  #jobs td:nth-child(3):not([colspan]),
+  #jobs td:nth-child(4):not([colspan]),
+  #jobs td:nth-child(5):not([colspan]),
+  #jobs td:nth-child(7):not([colspan]) {
+    white-space: nowrap;
+  }
+  #jobs td:nth-child(6):not([colspan]) {
+    min-width: 12rem;
+    max-width: 22rem;
   }
 
   /* WORK: Filters & Build map */
@@ -810,6 +942,62 @@
     border-top: 1px solid var(--border);
     padding-top: var(--sp-3);
   }
+  .settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-4);
+  }
+  .settings-grid .form-field {
+    margin-bottom: 0;
+  }
+  .settings-sub {
+    margin: 0 0 var(--sp-2);
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .settings-group {
+    margin-bottom: var(--sp-4);
+  }
+  .panel-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    max-width: 26rem;
+  }
+  .panel-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .panel-item label,
+  .check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    font-size: 0.88rem;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .panel-item-actions {
+    display: inline-flex;
+    gap: var(--sp-1);
+    flex-shrink: 0;
+  }
+  .notify-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-3) var(--sp-5);
+  }
 
   /* Review side panel */
   .backdrop {
@@ -876,7 +1064,7 @@
     .tab { padding: var(--sp-2) var(--sp-3); font-size: 0.88rem; }
     .need-card { padding: var(--sp-3); }
     .activity-row { padding: var(--sp-2) var(--sp-3); }
-    .activity-detail { flex-basis: 100%; white-space: normal; }
+    .activity-detail { flex-basis: 100%; max-width: none; }
     .activity-actions { margin-left: 0; }
     .terminals-grid, .windows-grid { grid-template-columns: 1fr; }
     .filters input[type="search"] { min-width: 0; width: 100%; }
@@ -898,6 +1086,7 @@
       <a href="#insights" class="tab" data-view="insights">Insights</a>
       <a href="#setup" class="tab" data-view="setup">Setup</a>
     </nav>
+    <div id="settings-warning" class="warning-banner" role="alert" hidden></div>
     <div id="note" class="note-banner" role="status" aria-live="polite" hidden></div>
   </header>
 
@@ -912,26 +1101,28 @@
         </div>
       </div>
 
-      <section class="section">
-        <div class="section-head">
-          <h2>Needs you</h2>
-        </div>
-        <div id="needs-you" class="needs-grid"></div>
-      </section>
+      <div id="now-panels">
+        <section class="section" data-now-panel="needs_you">
+          <div class="section-head">
+            <h2>Needs you</h2>
+          </div>
+          <div id="needs-you" class="needs-grid"></div>
+        </section>
 
-      <section class="section">
-        <div class="section-head">
-          <h2>Terminals</h2>
-        </div>
-        <div id="terminals" class="terminals-grid"></div>
-      </section>
+        <section class="section" data-now-panel="terminals">
+          <div class="section-head">
+            <h2>Terminals</h2>
+          </div>
+          <div id="terminals" class="terminals-grid"></div>
+        </section>
 
-      <section class="section">
-        <div class="section-head">
-          <h2>Recent activity</h2>
-        </div>
-        <div id="recent-activity"></div>
-      </section>
+        <section class="section" data-now-panel="activity">
+          <div class="section-head">
+            <h2>Recent activity</h2>
+          </div>
+          <div id="recent-activity"></div>
+        </section>
+      </div>
     </section>
 
     <!-- WORK view -->
@@ -997,6 +1188,76 @@
 
     <!-- SETUP view -->
     <section id="view-setup" data-view-panel="setup" hidden>
+      <section class="section" id="dashboard-settings">
+        <div class="section-head">
+          <h2>Dashboard settings</h2>
+        </div>
+        <div class="card">
+          <div class="settings-grid">
+            <div class="form-field">
+              <label for="set-start-view">Start view</label>
+              <select id="set-start-view">
+                <option value="now">Now</option>
+                <option value="work">Work</option>
+                <option value="insights">Insights</option>
+                <option value="setup">Setup</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="set-theme">Theme</label>
+              <select id="set-theme">
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="set-density">Density</label>
+              <select id="set-density">
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="set-refresh-seconds">Refresh seconds (2–60)</label>
+              <input id="set-refresh-seconds" type="number" min="2" max="60" step="1">
+            </div>
+            <div class="form-field">
+              <label for="set-history-limit">History limit (10–500)</label>
+              <input id="set-history-limit" type="number" min="10" max="500" step="1">
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <p class="settings-sub">Now view panels</p>
+            <ul id="settings-panels" class="panel-list"></ul>
+          </div>
+
+          <div class="settings-group">
+            <p class="settings-sub">Desktop notifications</p>
+            <div class="notify-list">
+              <label class="check-label">
+                <input id="set-notify-waiting" type="checkbox">
+                <span>Waiting for you</span>
+              </label>
+              <label class="check-label">
+                <input id="set-notify-failed" type="checkbox">
+                <span>Job failed</span>
+              </label>
+              <label class="check-label">
+                <input id="set-notify-paused" type="checkbox">
+                <span>Job paused</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button id="settings-save" type="button" class="btn-primary">Save</button>
+            <button id="settings-reset" type="button">Reset to defaults</button>
+          </div>
+        </div>
+      </section>
+
       <section class="section">
         <div class="section-head">
           <h2>Skills</h2>
@@ -1063,10 +1324,37 @@
 <script>
 const token = new URLSearchParams(location.search).get("token");
 const VIEWS = ["now", "work", "insights", "setup"];
+const PANEL_META = [
+  { id: "needs_you", label: "Needs you" },
+  { id: "terminals", label: "Terminals" },
+  { id: "activity", label: "Recent activity" },
+];
+const PANEL_IDS = PANEL_META.map(p => p.id);
+const PANEL_LABELS = new Map(PANEL_META.map(p => [p.id, p.label]));
+const DEFAULT_SETTINGS = {
+  start_view: "now",
+  theme: "system",
+  density: "comfortable",
+  refresh_seconds: 3,
+  history_limit: 50,
+  panels: ["needs_you", "terminals", "activity"],
+  notify_waiting: true,
+  notify_failed: true,
+  notify_paused: false,
+};
+
 let lastState = null;
 let orgDirty = false;
+let settingsDirty = false;
+let startViewApplied = false;
+let currentSettings = { ...DEFAULT_SETTINGS, panels: DEFAULT_SETTINGS.panels.slice() };
+let draftPanels = PANEL_META.map(p => ({ id: p.id, enabled: true }));
+let refreshTimer = null;
+let currentRefreshSeconds = null;
 let skillTargets = [];
 let seenWaiting = null;
+let seenFailed = null;
+let seenPaused = null;
 const openReports = new Set();
 
 function el(tag, className, text) {
@@ -1082,10 +1370,12 @@ function setNote(text) {
   note.hidden = !text;
 }
 
-// Hash routing between the four views (#now is default).
+// Hash routing between the four views (falls back to start_view when there is no hash).
 function activeView() {
   const raw = location.hash.replace(/^#/, "").toLowerCase();
-  return VIEWS.includes(raw) ? raw : "now";
+  if (VIEWS.includes(raw)) return raw;
+  const sv = currentSettings.start_view;
+  return VIEWS.includes(sv) ? sv : "now";
 }
 
 function applyRoute() {
@@ -1279,18 +1569,46 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !document.getElementById("review").hidden) closeReview();
 });
 
-// A tab title and, if allowed, a desktop notice when something new waits for you.
-function announce(waiting) {
+function makeNoteCell(note) {
+  if (!note) return "—";
+  const text = String(note);
+  const div = el("div", "note-clamp", text);
+  div.title = text;
+  return div;
+}
+
+// A tab title and, if allowed, desktop notices for the kinds ticked in settings.
+function announce(jobs) {
+  const waiting = jobs.filter(j => j.waiting);
+  const failed = jobs.filter(j => j.status === "failed");
+  const paused = jobs.filter(j => j.status === "paused");
+
   document.title = waiting.length ? `(${waiting.length}) pitcrew` : "pitcrew";
   const tabCount = document.getElementById("tab-waiting-count");
   tabCount.textContent = String(waiting.length);
   tabCount.hidden = waiting.length === 0;
-  if (seenWaiting !== null && "Notification" in window && Notification.permission === "granted") {
-    for (const j of waiting.filter(j => !seenWaiting.has(j.id))) {
-      new Notification("pitcrew: a change is waiting", { body: j.card_id + " by " + j.cli });
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    if (seenWaiting !== null && currentSettings.notify_waiting) {
+      for (const j of waiting.filter(j => !seenWaiting.has(j.id))) {
+        new Notification("pitcrew: a change is waiting", { body: j.card_id + " by " + j.cli });
+      }
+    }
+    if (seenFailed !== null && currentSettings.notify_failed) {
+      for (const j of failed.filter(j => !seenFailed.has(j.id))) {
+        new Notification("pitcrew: a job failed", { body: j.card_id + " by " + j.cli });
+      }
+    }
+    if (seenPaused !== null && currentSettings.notify_paused) {
+      for (const j of paused.filter(j => !seenPaused.has(j.id))) {
+        new Notification("pitcrew: a job paused", { body: j.card_id + " by " + j.cli });
+      }
     }
   }
+
   seenWaiting = new Set(waiting.map(j => j.id));
+  seenFailed = new Set(failed.map(j => j.id));
+  seenPaused = new Set(paused.map(j => j.id));
 }
 
 const notify = document.getElementById("notify");
@@ -1462,11 +1780,12 @@ function renderTerminals(terminals) {
   }
 }
 
-// NOW (4): Recent activity (latest 15 non-waiting jobs, newest first)
+// NOW (4): Recent activity (latest history_limit non-waiting jobs, newest first)
 function renderRecentActivity(jobs) {
   const holder = document.getElementById("recent-activity");
   holder.textContent = "";
-  const recent = sortJobsNewestFirst(jobs.filter(j => !j.waiting)).slice(0, 15);
+  const limit = Math.max(1, Number(currentSettings.history_limit) || DEFAULT_SETTINGS.history_limit);
+  const recent = sortJobsNewestFirst(jobs.filter(j => !j.waiting)).slice(0, limit);
   if (!recent.length) {
     holder.appendChild(el("div", "empty", "nothing yet"));
     return;
@@ -1475,7 +1794,8 @@ function renderRecentActivity(jobs) {
   for (const j of recent) {
     const row = el("div", "activity-row");
     row.appendChild(el("span", "activity-time", formatTimeAgo(j.ended_ms ?? j.started_ms)));
-    row.appendChild(el("span", "activity-title", j.title || j.card_id));
+    row.appendChild(el("span", "activity-card mono", j.card_id));
+    row.appendChild(el("span", "activity-title", j.title || "—"));
     row.appendChild(el("span", "activity-worker", j.cli));
     row.appendChild(statusBadge(j));
 
@@ -1483,10 +1803,14 @@ function renderRecentActivity(jobs) {
     if (j.status === "paused" && j.resume_at_ms != null) {
       const mins = Math.max(0, Math.ceil((j.resume_at_ms - Date.now()) / 60000));
       detailText = "resumes in " + mins + " min";
-    } else if (j.status === "failed" && j.note) {
-      detailText = String(j.note).split("\n")[0];
+    } else if (j.note) {
+      detailText = String(j.note);
     }
-    if (detailText) row.appendChild(el("span", "activity-detail", detailText));
+    if (detailText) {
+      const detail = el("span", "activity-detail note-clamp", detailText);
+      detail.title = detailText;
+      row.appendChild(detail);
+    }
 
     const actions = el("span", "activity-actions");
     if (j.has_diff) {
@@ -1535,8 +1859,13 @@ function drawMap(cards) {
   const W = 156, H = 46, GX = 30, GY = 26, TOP = 24;
   const rows = Math.max(...depth.values()) + 1;
   const ns = "http://www.w3.org/2000/svg";
+  const svgW = epics.length * (W + GX);
+  const svgH = TOP + rows * (H + GY);
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", `0 0 ${epics.length * (W + GX)} ${TOP + rows * (H + GY)}`);
+  svg.setAttribute("viewBox", `0 0 ${svgW} ${svgH}`);
+  svg.setAttribute("width", String(svgW));
+  svg.style.width = svgW + "px";
+  svg.style.maxWidth = "100%";
   const slot = new Map();
   epics.forEach((e, i) => {
     const t = document.createElementNS(ns, "text");
@@ -1589,6 +1918,7 @@ function drawMap(cards) {
 function renderWorkJobs(jobs) {
   const statusFilter = document.getElementById("work-status").value;
   const query = document.getElementById("work-search").value.trim().toLowerCase();
+  const limit = Math.max(1, Number(currentSettings.history_limit) || DEFAULT_SETTINGS.history_limit);
   const filtered = sortJobsNewestFirst(jobs).filter(j => {
     if (statusFilter === "waiting" && !j.waiting) return false;
     else if (statusFilter !== "all" && statusFilter !== "waiting" && j.status !== statusFilter) return false;
@@ -1598,7 +1928,7 @@ function renderWorkJobs(jobs) {
       if (!idText.includes(query) && !titleText.includes(query)) return false;
     }
     return true;
-  });
+  }).slice(0, limit);
 
   table(
     "jobs",
@@ -1609,7 +1939,7 @@ function renderWorkJobs(jobs) {
       j.cli,
       j.attempt,
       statusBadge(j),
-      j.note || "—",
+      makeNoteCell(j.note),
       {
         buttons: [
           ...(j.has_diff ? [{ label: "Diff", run: () => showDiff(j.id, j.card_id + " by " + j.cli) }] : []),
@@ -1686,6 +2016,209 @@ function renderInsights(s) {
   );
 }
 
+// SETUP: Dashboard settings
+function normalizeSettings(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const panels = Array.isArray(r.panels)
+    ? r.panels.filter(p => PANEL_IDS.includes(p))
+    : DEFAULT_SETTINGS.panels.slice();
+  return {
+    start_view: VIEWS.includes(r.start_view) ? r.start_view : DEFAULT_SETTINGS.start_view,
+    theme: ["system", "light", "dark"].includes(r.theme) ? r.theme : DEFAULT_SETTINGS.theme,
+    density: ["comfortable", "compact"].includes(r.density) ? r.density : DEFAULT_SETTINGS.density,
+    refresh_seconds: Number.isFinite(Number(r.refresh_seconds))
+      ? Number(r.refresh_seconds)
+      : DEFAULT_SETTINGS.refresh_seconds,
+    history_limit: Number.isFinite(Number(r.history_limit))
+      ? Number(r.history_limit)
+      : DEFAULT_SETTINGS.history_limit,
+    panels,
+    notify_waiting: typeof r.notify_waiting === "boolean" ? r.notify_waiting : DEFAULT_SETTINGS.notify_waiting,
+    notify_failed: typeof r.notify_failed === "boolean" ? r.notify_failed : DEFAULT_SETTINGS.notify_failed,
+    notify_paused: typeof r.notify_paused === "boolean" ? r.notify_paused : DEFAULT_SETTINGS.notify_paused,
+  };
+}
+
+function applyTheme(theme) {
+  const value = theme === "light" || theme === "dark" ? theme : "system";
+  document.documentElement.setAttribute("data-theme", value);
+}
+
+function applyDensity(density) {
+  const value = density === "compact" ? "compact" : "comfortable";
+  document.documentElement.setAttribute("data-density", value);
+}
+
+function applyNowPanels(panels) {
+  const container = document.getElementById("now-panels");
+  const allowed = Array.isArray(panels) ? panels : DEFAULT_SETTINGS.panels;
+  const key = allowed.join(",");
+  if (container.dataset.appliedOrder === key) return;
+  container.dataset.appliedOrder = key;
+  const panelMap = new Map();
+  for (const node of container.querySelectorAll("[data-now-panel]")) {
+    panelMap.set(node.dataset.nowPanel, node);
+  }
+  const visibleSet = new Set();
+  for (const id of allowed) {
+    const node = panelMap.get(id);
+    if (!node || visibleSet.has(id)) continue;
+    visibleSet.add(id);
+    node.hidden = false;
+    container.appendChild(node);
+  }
+  for (const [id, node] of panelMap.entries()) {
+    if (!visibleSet.has(id)) node.hidden = true;
+  }
+}
+
+function scheduleRefresh(seconds) {
+  const sec = Math.max(2, Math.min(60, Number(seconds) || DEFAULT_SETTINGS.refresh_seconds));
+  if (sec === currentRefreshSeconds && refreshTimer !== null) return;
+  if (refreshTimer !== null) clearInterval(refreshTimer);
+  currentRefreshSeconds = sec;
+  refreshTimer = setInterval(refresh, sec * 1000);
+}
+
+function applySettings(raw) {
+  currentSettings = normalizeSettings(raw);
+  applyTheme(currentSettings.theme);
+  applyDensity(currentSettings.density);
+  applyNowPanels(currentSettings.panels);
+  scheduleRefresh(currentSettings.refresh_seconds);
+  if (!startViewApplied) {
+    startViewApplied = true;
+    applyRoute();
+  }
+}
+
+function settingsFormIsActive() {
+  if (settingsDirty) return true;
+  const section = document.getElementById("dashboard-settings");
+  const active = document.activeElement;
+  return Boolean(section && active && section.contains(active));
+}
+
+function buildDraftPanels(activePanels) {
+  const seen = new Set();
+  const list = [];
+  for (const id of activePanels) {
+    if (!PANEL_IDS.includes(id) || seen.has(id)) continue;
+    seen.add(id);
+    list.push({ id, enabled: true });
+  }
+  for (const id of PANEL_IDS) {
+    if (!seen.has(id)) list.push({ id, enabled: false });
+  }
+  return list;
+}
+
+function renderSettingsPanels(focusIndex, focusDir) {
+  const ul = document.getElementById("settings-panels");
+  ul.textContent = "";
+  let focusTarget = null;
+  draftPanels.forEach((item, index) => {
+    const li = el("li", "panel-item");
+    const label = el("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = item.enabled;
+    checkbox.dataset.panelId = item.id;
+    checkbox.onchange = () => {
+      item.enabled = checkbox.checked;
+      settingsDirty = true;
+    };
+    label.append(checkbox, el("span", "", PANEL_LABELS.get(item.id) || item.id));
+
+    const actions = el("div", "panel-item-actions");
+    const up = el("button", "btn-sm", "Up");
+    up.type = "button";
+    up.disabled = index === 0;
+    up.onclick = () => movePanel(index, -1, "up");
+    const down = el("button", "btn-sm", "Down");
+    down.type = "button";
+    down.disabled = index === draftPanels.length - 1;
+    down.onclick = () => movePanel(index, 1, "down");
+    actions.append(up, down);
+
+    if (index === focusIndex) {
+      if (focusDir === "up") focusTarget = up.disabled ? down : up;
+      else if (focusDir === "down") focusTarget = down.disabled ? up : down;
+    }
+
+    li.append(label, actions);
+    ul.appendChild(li);
+  });
+  if (focusTarget) focusTarget.focus();
+}
+
+function movePanel(index, delta, focusDir) {
+  const target = index + delta;
+  if (target < 0 || target >= draftPanels.length) return;
+  const tmp = draftPanels[index];
+  draftPanels[index] = draftPanels[target];
+  draftPanels[target] = tmp;
+  settingsDirty = true;
+  renderSettingsPanels(target, focusDir);
+}
+
+function renderSettingsForm(raw) {
+  const s = normalizeSettings(raw);
+  document.getElementById("set-start-view").value = s.start_view;
+  document.getElementById("set-theme").value = s.theme;
+  document.getElementById("set-density").value = s.density;
+  document.getElementById("set-refresh-seconds").value = String(s.refresh_seconds);
+  document.getElementById("set-history-limit").value = String(s.history_limit);
+  document.getElementById("set-notify-waiting").checked = s.notify_waiting;
+  document.getElementById("set-notify-failed").checked = s.notify_failed;
+  document.getElementById("set-notify-paused").checked = s.notify_paused;
+  draftPanels = buildDraftPanels(s.panels);
+  renderSettingsPanels();
+}
+
+function parseNumberInput(id) {
+  const raw = document.getElementById(id).value.trim();
+  if (raw === "") return null;
+  return Number(raw);
+}
+
+for (const id of [
+  "set-start-view",
+  "set-theme",
+  "set-density",
+  "set-refresh-seconds",
+  "set-history-limit",
+  "set-notify-waiting",
+  "set-notify-failed",
+  "set-notify-paused",
+]) {
+  const control = document.getElementById(id);
+  const markDirty = () => { settingsDirty = true; };
+  control.addEventListener("change", markDirty);
+  if (control.type === "number") control.addEventListener("input", markDirty);
+}
+
+document.getElementById("settings-save").onclick = async () => {
+  const payload = {
+    start_view: document.getElementById("set-start-view").value,
+    theme: document.getElementById("set-theme").value,
+    density: document.getElementById("set-density").value,
+    refresh_seconds: parseNumberInput("set-refresh-seconds"),
+    history_limit: parseNumberInput("set-history-limit"),
+    panels: draftPanels.filter(p => p.enabled).map(p => p.id),
+    notify_waiting: document.getElementById("set-notify-waiting").checked,
+    notify_failed: document.getElementById("set-notify-failed").checked,
+    notify_paused: document.getElementById("set-notify-paused").checked,
+  };
+  const ok = await post("/api/settings", payload);
+  if (ok) settingsDirty = false;
+};
+
+document.getElementById("settings-reset").onclick = () => {
+  renderSettingsForm(DEFAULT_SETTINGS);
+  settingsDirty = true;
+};
+
 // SETUP: Skills and Organisation
 const skillNameInput = document.getElementById("skillname");
 const skillTextInput = document.getElementById("skilltext");
@@ -1757,6 +2290,9 @@ function setupHasInputFocus() {
 
 function renderSetup(s) {
   skillTargets = s.skill_targets ?? [];
+  if (!settingsFormIsActive()) {
+    renderSettingsForm(s.settings);
+  }
   if (setupHasInputFocus()) return;
 
   if (!orgDirty) {
@@ -1803,21 +2339,33 @@ async function refresh() {
     const s = await res.json();
     lastState = s;
 
+    const warnBanner = document.getElementById("settings-warning");
+    if (s.settings_warning) {
+      warnBanner.textContent = s.settings_warning;
+      warnBanner.hidden = false;
+    } else {
+      warnBanner.textContent = "";
+      warnBanner.hidden = true;
+    }
+
+    applySettings(s.settings);
+
     status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
     const toggle = document.getElementById("pause");
     toggle.hidden = false;
     toggle.textContent = s.paused ? "Resume" : "Pause";
     toggle.onclick = () => post("/api/pause", { paused: !s.paused });
 
-    const waiting = (s.jobs || []).filter(j => j.waiting);
-    announce(waiting);
+    const jobs = s.jobs || [];
+    const waiting = jobs.filter(j => j.waiting);
+    announce(jobs);
     renderSummary(s.summary);
     renderNeedsYou(waiting);
     renderTerminals(s.terminals);
-    renderRecentActivity(s.jobs || []);
+    renderRecentActivity(jobs);
 
     drawMap(s.cards || []);
-    renderWorkJobs(s.jobs || []);
+    renderWorkJobs(jobs);
 
     renderInsights(s);
     renderSetup(s);
@@ -1827,6 +2375,6 @@ async function refresh() {
 }
 
 refresh();
-setInterval(refresh, 3000);
+scheduleRefresh(DEFAULT_SETTINGS.refresh_seconds);
 </script>
 </html>
