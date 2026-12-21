@@ -30,6 +30,15 @@
 <h2>Jobs</h2><table id="jobs"></table>
 <h2>Usage</h2><table id="usage"></table><p></p><table id="usage24"></table>
 <h2>Workers</h2><table id="stats"></table>
+<h2>Skills</h2><table id="skills"></table>
+<h3>Add skill</h3>
+<p><label>Name <input id="skillname" type="text" placeholder="my-skill"></label></p>
+<p><textarea id="skilltext" rows="12" cols="80" spellcheck="false" placeholder="---&#10;name: my-skill&#10;description: Short description&#10;---&#10;# Instructions"></textarea></p>
+<p><button id="skillpreview" type="button">Preview</button> <button id="skilladd" type="button" disabled>Add</button></p>
+<div id="skillpreviewbox" hidden>
+  <p id="skilltargets"></p>
+  <pre id="skillpreviewtext"></pre>
+</div>
 <h2>Organisation</h2><table id="org"></table>
 <details><summary>Edit the organisation</summary>
   <p>Saving changes <code>pitcrew.toml</code>, which cancels the charter approval until you run
@@ -56,7 +65,8 @@ function table(id, heads, rows) {
           button.textContent = b.label;
           button.onclick = b.run;
         }
-      } else cell.textContent = v ?? "-";
+      } else if (v instanceof Node) cell.appendChild(v);
+      else cell.textContent = v ?? "-";
     }
   }
 }
@@ -70,6 +80,7 @@ async function post(path, body) {
   });
   note.textContent = res.ok ? "" : await res.text();
   refresh();
+  return res.ok;
 }
 function decide(job, action) {
   return () => {
@@ -198,6 +209,47 @@ document.getElementById("orgsave").onclick = async () => {
   if (res.ok) orgDirty = false;
   refresh();
 };
+let skillTargets = [];
+const skillNameInput = document.getElementById("skillname");
+const skillTextInput = document.getElementById("skilltext");
+const skillAddBtn = document.getElementById("skilladd");
+const skillPreviewBox = document.getElementById("skillpreviewbox");
+const invalidateSkillPreview = () => {
+  skillAddBtn.disabled = true;
+  skillPreviewBox.hidden = true;
+};
+skillNameInput.oninput = invalidateSkillPreview;
+skillTextInput.oninput = invalidateSkillPreview;
+document.getElementById("skillpreview").onclick = () => {
+  const name = skillNameInput.value.trim();
+  const targets = skillTargets.length
+    ? skillTargets.map(t => t + "/" + (name || "<name>")).join(", ")
+    : "(none)";
+  document.getElementById("skilltargets").textContent = "Will write to: " + targets;
+  document.getElementById("skillpreviewtext").textContent = skillTextInput.value;
+  skillPreviewBox.hidden = false;
+  skillAddBtn.disabled = false;
+};
+skillAddBtn.onclick = async () => {
+  const ok = await post("/api/skill", {
+    action: "add",
+    name: skillNameInput.value.trim(),
+    text: skillTextInput.value,
+  });
+  if (ok) {
+    skillNameInput.value = "";
+    skillTextInput.value = "";
+    invalidateSkillPreview();
+  }
+};
+function skillDetails(sk, wasOpen) {
+  const d = document.createElement("details");
+  if (wasOpen) d.open = true;
+  d.dataset.skill = sk.name;
+  d.appendChild(document.createElement("summary")).textContent = "View";
+  d.appendChild(document.createElement("pre")).textContent = sk.text;
+  return d;
+}
 function renderTerminals(terminals) {
   const holder = document.getElementById("terminals");
   holder.textContent = "";
@@ -269,6 +321,21 @@ async function refresh() {
     if (!orgDirty) document.getElementById("orgjson").value = JSON.stringify(s.org, null, 2);
     table("org", ["Role", "Kind", "Staff", "Reports to"],
       Object.entries(s.org).map(([name, r]) => [name, r.kind, r.staff.join(", "), r.reports_to]));
+    skillTargets = s.skill_targets ?? [];
+    const openSkills = new Set(
+      [...document.querySelectorAll("#skills details[open]")].map(d => d.dataset.skill)
+    );
+    table("skills", ["Name", "Description", "Size", "Live", "Text", ""],
+      (s.skills ?? []).map(sk => [
+        sk.name,
+        sk.description,
+        sk.chars + " chars",
+        sk.live ? "yes" : "no",
+        skillDetails(sk, openSkills.has(sk.name)),
+        { buttons: [{ label: "Delete", run: () => {
+          if (confirm("Delete skill " + sk.name + "?")) post("/api/skill", { action: "delete", name: sk.name });
+        } }] },
+      ]));
   } catch (e) {
     status.textContent = "Can't reach pitcrew: " + e.message;
   }

@@ -413,3 +413,122 @@ async fn terminals_show_running_slots_and_queued_jobs() {
     let page = get(dir.path(), "/?token=secret", "127.0.0.1:4000").await.1;
     assert!(page.contains("<h2>Terminals</h2>"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skills_can_be_added_listed_and_deleted_with_guards() {
+    let (dir, _jobs) = project("", vec![]);
+    let skill_text =
+        "---\nname: check-style\ndescription: Check style rules\n---\n# Steps\n1. Run fmt\n";
+
+    // POST without token is refused.
+    let (status, _) = post(
+        dir.path(),
+        "/api/skill",
+        &[("content-type", "application/json")],
+        &serde_json::json!({"action": "add", "name": "check-style", "text": skill_text})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Invalid names (path traversal, capitals) are refused.
+    for bad_name in ["../x", "BadName"] {
+        let (status, why) = post(
+            dir.path(),
+            "/api/skill",
+            &GOOD,
+            &serde_json::json!({"action": "add", "name": bad_name, "text": skill_text}).to_string(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_name}: {why}");
+        assert_ne!(why, "");
+    }
+
+    // Add via POST.
+    let (status, body) = post(
+        dir.path(),
+        "/api/skill",
+        &GOOD,
+        &serde_json::json!({"action": "add", "name": "check-style", "text": skill_text})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["done"],
+        "add"
+    );
+
+    // State lists it and SKILL.md exists in the target folder.
+    let (status, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK);
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    let targets = state["skill_targets"].as_array().unwrap();
+    assert_ne!(targets.len(), 0);
+    let first_target = targets[0].as_str().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(first_target).join("check-style/SKILL.md"))
+            .unwrap(),
+        skill_text
+    );
+    let skills = state["skills"].as_array().unwrap();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0]["name"], "check-style");
+    assert_eq!(skills[0]["description"], "Check style rules");
+    assert_eq!(skills[0]["text"], skill_text);
+    assert_eq!(skills[0]["chars"], skill_text.chars().count());
+    assert_eq!(skills[0]["live"], true);
+
+    // Delete via POST removes it from state and target folder.
+    let (status, body) = post(
+        dir.path(),
+        "/api/skill",
+        &GOOD,
+        &serde_json::json!({"action": "delete", "name": "check-style"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["done"],
+        "delete"
+    );
+    assert!(!dir.path().join(first_target).join("check-style").exists());
+    let (_, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["skills"].as_array().unwrap().len(), 0);
+
+    // A user-created skill folder (no .pitcrew-managed marker) is not deleted by delete.
+    let user_dir = dir.path().join(first_target).join("user-own");
+    std::fs::create_dir_all(&user_dir).unwrap();
+    std::fs::write(user_dir.join("SKILL.md"), "user content").unwrap();
+    let user_skill_text = "---\nname: user-own\ndescription: Brain copy\n---\nbrain content\n";
+    let (status, body) = post(
+        dir.path(),
+        "/api/skill",
+        &GOOD,
+        &serde_json::json!({"action": "add", "name": "user-own", "text": user_skill_text})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Target folder was skipped because it has no marker, so live is false.
+    let (_, state_body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    let state: serde_json::Value = serde_json::from_str(&state_body).unwrap();
+    assert_eq!(state["skills"][0]["live"], false);
+
+    let (status, body) = post(
+        dir.path(),
+        "/api/skill",
+        &GOOD,
+        &serde_json::json!({"action": "delete", "name": "user-own"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(user_dir.join("SKILL.md")).unwrap(),
+        "user content"
+    );
+
+    let page = get(dir.path(), "/?token=secret", "127.0.0.1:4000").await.1;
+    assert!(page.contains("<h2>Skills</h2>"));
+}
