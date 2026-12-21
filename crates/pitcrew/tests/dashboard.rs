@@ -532,3 +532,111 @@ async fn skills_can_be_added_listed_and_deleted_with_guards() {
     let page = get(dir.path(), "/?token=secret", "127.0.0.1:4000").await.1;
     assert!(page.contains("<h2>Skills</h2>"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn state_includes_summary_counts_and_richer_job_fields() {
+    let mut worker = pitcrew_runners::FakeRunner::succeeding("codex", "Line one\nLine two");
+    worker.writes = vec![("out.txt".into(), "hello\nworld\n".into())];
+    let (dir, jobs) = project("", vec![worker]);
+
+    let mut c1 = card("S-1", "git cat-file -e HEAD:out.txt");
+    c1.title = "Rich card".into();
+    c1.goal = "Write two lines".into();
+    jobs.create_card(&c1).unwrap();
+    let waiting_id = jobs.delegate("S-1", "codex", None).unwrap().id;
+    jobs.wait(waiting_id, std::time::Duration::from_secs(30))
+        .await
+        .unwrap();
+
+    let store = pitcrew_store::Store::open(&dir.path().join(".pitcrew/pitcrew.db")).unwrap();
+    let now = pitcrew_store::now_ms();
+
+    let mut running = pitcrew_core::Job::new("MISSING-CARD", "codex", 1);
+    running.status = pitcrew_core::JobStatus::Running;
+    running.resume_at_ms = Some(now + 60_000);
+    store.insert(&running).unwrap();
+
+    let mut paused = pitcrew_core::Job::new("S-1", "codex", 2);
+    paused.status = pitcrew_core::JobStatus::Paused;
+    paused.resume_at_ms = Some(now + 120_000);
+    store.insert(&paused).unwrap();
+
+    let mut failed = pitcrew_core::Job::new("S-1", "codex", 3);
+    failed.status = pitcrew_core::JobStatus::Failed;
+    failed.ended_ms = Some(now - 5_000);
+    store.insert(&failed).unwrap();
+
+    let mut merged_recent = pitcrew_core::Job::new("S-1", "codex", 4);
+    merged_recent.status = pitcrew_core::JobStatus::Merged;
+    merged_recent.ended_ms = Some(now - 1_000);
+    store.insert(&merged_recent).unwrap();
+
+    let mut merged_old = pitcrew_core::Job::new("S-1", "codex", 5);
+    merged_old.status = pitcrew_core::JobStatus::Merged;
+    merged_old.ended_ms = Some(now.saturating_sub(25 * 3_600_000));
+    store.insert(&merged_old).unwrap();
+
+    let (status, body) = get(dir.path(), "/api/state?token=secret", "127.0.0.1:4000").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+
+    let expected_slots: u64 = state["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["max_parallel"].as_u64().unwrap())
+        .sum();
+    let summary = &state["summary"];
+    assert_eq!(summary["waiting"], 1);
+    assert_eq!(summary["running"], 1);
+    assert_eq!(summary["slots_total"], expected_slots);
+    assert_eq!(summary["failed"], 1);
+    assert_eq!(summary["paused"], 1);
+    assert_eq!(summary["merged_24h"], 1);
+
+    let all_jobs = state["jobs"].as_array().unwrap();
+    let find = |id: ulid::Ulid| {
+        let s = id.to_string();
+        all_jobs.iter().find(|j| j["id"] == s.as_str()).unwrap()
+    };
+
+    let w = find(waiting_id);
+    assert_eq!(w["waiting"], true);
+    assert_eq!(w["title"], "Rich card");
+    assert_eq!(w["goal"], "Write two lines");
+    assert_eq!(w["note"], "Line one");
+    assert_eq!(w["report"], "Line one\nLine two");
+    assert!(w["resume_at_ms"].is_null());
+    assert!(w["ended_ms"].as_u64().is_some());
+    assert_eq!(
+        w["checks"],
+        serde_json::json!([{"cmd": "git cat-file -e HEAD:out.txt", "exit": 0}])
+    );
+    assert_eq!(
+        w["diffstat"],
+        serde_json::json!({"files": 1, "insertions": 2, "deletions": 0})
+    );
+
+    let r = find(running.id);
+    assert_eq!(r["waiting"], false);
+    assert!(r["title"].is_null());
+    assert!(r["goal"].is_null());
+    assert!(r["resume_at_ms"].is_null());
+    assert!(r["ended_ms"].is_null());
+    for key in ["checks", "diffstat", "report"] {
+        assert!(r.get(key).is_none(), "non-waiting job must omit {key}");
+    }
+
+    let p = find(paused.id);
+    assert_eq!(p["resume_at_ms"], now + 120_000);
+    assert!(p["ended_ms"].is_null());
+    for key in ["checks", "diffstat", "report"] {
+        assert!(p.get(key).is_none(), "paused job must omit {key}");
+    }
+
+    let f = find(failed.id);
+    assert_eq!(f["ended_ms"], now - 5_000);
+    for key in ["checks", "diffstat", "report"] {
+        assert!(f.get(key).is_none(), "failed job must omit {key}");
+    }
+}
