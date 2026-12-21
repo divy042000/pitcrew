@@ -6,6 +6,8 @@
 <style>
   body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; }
   h1 { font-size: 1.4rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
+  h3 { font-size: .95rem; margin: 1rem 0 .3rem; }
+  .terminal-queued { opacity: .8; margin: .3rem 0 .8rem; }
   table { border-collapse: collapse; width: 100%; }
   th, td { border-bottom: 1px solid #8884; padding: .3rem .6rem; text-align: left; vertical-align: top; }
   #state { opacity: .7; }
@@ -24,6 +26,7 @@
 <h2 id="reviewh" hidden>Review</h2>
 <div id="review" hidden><p><span id="reviewtitle"></span> <button id="reviewclose">Close</button></p><pre id="diff"></pre></div>
 <h2>Build map</h2><div id="map"></div>
+<h2>Terminals</h2><div id="terminals"></div>
 <h2>Jobs</h2><table id="jobs"></table>
 <h2>Usage</h2><table id="usage"></table><p></p><table id="usage24"></table>
 <h2>Workers</h2><table id="stats"></table>
@@ -195,6 +198,46 @@ document.getElementById("orgsave").onclick = async () => {
   if (res.ok) orgDirty = false;
   refresh();
 };
+function renderTerminals(terminals) {
+  const holder = document.getElementById("terminals");
+  holder.textContent = "";
+  if (!terminals || !terminals.length) { holder.textContent = "nothing yet"; return; }
+  for (const t of terminals) {
+    const block = holder.appendChild(document.createElement("div"));
+    const running = t.slots.filter(s => s.job).length;
+    const heading = block.appendChild(document.createElement("h3"));
+    heading.textContent = t.cli + " " + running + "/" + t.max_parallel;
+    const tbl = block.appendChild(document.createElement("table"));
+    for (const s of t.slots) {
+      const tr = tbl.insertRow();
+      if (s.job) {
+        const j = s.job;
+        const elapsed = j.started_ms != null
+          ? Math.max(0, Math.floor((Date.now() - j.started_ms) / 1000)) + " s"
+          : "-";
+        for (const text of [
+          "#" + s.slot,
+          j.card_id,
+          j.title,
+          "asked by " + (j.delegated_by ?? "unknown"),
+          "running " + elapsed,
+        ]) {
+          tr.insertCell().textContent = text;
+        }
+      } else {
+        tr.insertCell().textContent = "#" + s.slot;
+        const idle = tr.insertCell();
+        idle.colSpan = 4;
+        idle.textContent = "idle";
+      }
+    }
+    if (t.queued && t.queued.length) {
+      const q = block.appendChild(document.createElement("p"));
+      q.className = "terminal-queued";
+      q.textContent = "Queued: " + t.queued.map(c => c.card_id + " " + c.title).join(", ");
+    }
+  }
+}
 async function refresh() {
   const status = document.getElementById("state");
   try {
@@ -203,6 +246,7 @@ async function refresh() {
     const s = await res.json();
     status.textContent = s.paused ? "Paused: no new job will start." : "Running.";
     drawMap(s.cards);
+    renderTerminals(s.terminals);
     const toggle = document.getElementById("pause");
     toggle.hidden = false;
     toggle.textContent = s.paused ? "Resume" : "Pause";
