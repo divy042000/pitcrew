@@ -42,6 +42,10 @@ pub struct RunnerConfig {
     /// Jobs it may run at once.
     #[serde(default = "default_parallel")]
     pub max_parallel: u32,
+    /// Minutes one run may take before it is stopped and the job fails. Antigravity shows
+    /// nothing until a run ends, so this is the only way a stuck run is noticed.
+    #[serde(default = "default_timeout_minutes")]
+    pub timeout_minutes: u32,
     /// Run this runner with a CLI pitcrew knows, under another name. Only `"agy"`:
     /// one runner per Antigravity account, each with its own `path` and `env`.
     #[serde(default)]
@@ -81,12 +85,17 @@ fn default_parallel() -> u32 {
     2
 }
 
+fn default_timeout_minutes() -> u32 {
+    30
+}
+
 impl Default for RunnerConfig {
     fn default() -> Self {
         Self {
             enabled: None,
             path: None,
             max_parallel: default_parallel(),
+            timeout_minutes: default_timeout_minutes(),
             command: None,
             driver: None,
             vendor: None,
@@ -650,6 +659,49 @@ impl Config {
             .map_err(ConfigError::Invalid)
     }
 
+    /// The checks on each `[runners.<name>]` section.
+    fn validate_runners(&self) -> Result<(), ConfigError> {
+        let invalid = |m: String| Err(ConfigError::Invalid(m));
+        for (name, runner) in &self.runners {
+            if runner.max_parallel == 0 {
+                return invalid(format!("runners.{name}.max_parallel must be at least 1"));
+            }
+            if !(1..=1440).contains(&runner.timeout_minutes) {
+                return invalid(format!(
+                    "runners.{name}.timeout_minutes must be between 1 and 1440"
+                ));
+            }
+            if runner.vendor.is_some() && BUILT_IN_CLIS.contains(&name.as_str()) {
+                return invalid(format!(
+                    "runners.{name}.vendor can't be changed for a built-in CLI"
+                ));
+            }
+            if let Some((var, why)) = runner
+                .env
+                .keys()
+                .find_map(|var| env_refusal(var).map(|why| (var, why)))
+            {
+                return invalid(format!("runners.{name}.env.{var} is refused: {why}"));
+            }
+            if let Some(driver) = &runner.driver
+                && (driver != "agy" || BUILT_IN_CLIS.contains(&name.as_str()))
+            {
+                return invalid(format!(
+                    "runners.{name}.driver must be \"agy\" and only for a runner you name yourself"
+                ));
+            }
+            if !BUILT_IN_CLIS.contains(&name.as_str())
+                && runner.driver.is_none()
+                && runner.command.as_ref().is_none_or(Vec::is_empty)
+            {
+                return invalid(format!(
+                    "runners.{name} isn't built in, so it needs `command = [...]`"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         let invalid = |m: String| Err(ConfigError::Invalid(m));
         if self.config_version != CONFIG_VERSION {
@@ -687,38 +739,7 @@ impl Config {
         if self.permissions.default == Permission::Full {
             return invalid("permissions.default can't be \"full\"; use read_only or edit".into());
         }
-        for (name, runner) in &self.runners {
-            if runner.max_parallel == 0 {
-                return invalid(format!("runners.{name}.max_parallel must be at least 1"));
-            }
-            if runner.vendor.is_some() && BUILT_IN_CLIS.contains(&name.as_str()) {
-                return invalid(format!(
-                    "runners.{name}.vendor can't be changed for a built-in CLI"
-                ));
-            }
-            if let Some((var, why)) = runner
-                .env
-                .keys()
-                .find_map(|var| env_refusal(var).map(|why| (var, why)))
-            {
-                return invalid(format!("runners.{name}.env.{var} is refused: {why}"));
-            }
-            if let Some(driver) = &runner.driver
-                && (driver != "agy" || BUILT_IN_CLIS.contains(&name.as_str()))
-            {
-                return invalid(format!(
-                    "runners.{name}.driver must be \"agy\" and only for a runner you name yourself"
-                ));
-            }
-            if !BUILT_IN_CLIS.contains(&name.as_str())
-                && runner.driver.is_none()
-                && runner.command.as_ref().is_none_or(Vec::is_empty)
-            {
-                return invalid(format!(
-                    "runners.{name} isn't built in, so it needs `command = [...]`"
-                ));
-            }
-        }
+        self.validate_runners()?;
         let allow = self.verify.allow.iter().map(|c| ("allow", c));
         let checks = [
             ("fmt", &self.verify.fmt),

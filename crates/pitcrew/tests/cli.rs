@@ -379,3 +379,24 @@ fn init_writes_the_path_of_an_antigravity_that_is_not_on_path() {
     assert!(config.contains("agy/bin/agy.exe"), "{config}");
     assert!(!config.contains('\\'), "forward slashes only: {config}");
 }
+
+#[test]
+fn doctor_says_the_configuration_is_valid() {
+    let dir = repo();
+    let config = "[runners.claude]\npath = \"nope\"";
+    fs::write(dir.path().join("pitcrew.toml"), config).unwrap();
+    assert!(text(&run(dir.path(), &["doctor"])).contains("ok    pitcrew.toml: valid"));
+}
+
+#[test]
+fn a_timeout_outside_a_day_is_refused() {
+    let dir = repo();
+    fs::write(
+        dir.path().join("pitcrew.toml"),
+        "[runners.agy]\ntimeout_minutes = 0",
+    )
+    .unwrap();
+    let out = run(dir.path(), &["config", "check"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("timeout_minutes"), "{}", text(&out));
+}

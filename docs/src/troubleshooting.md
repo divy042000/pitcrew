@@ -30,3 +30,11 @@ A change rated high risk (it touches dependencies, build or CI files, or a prote
 ## The charter is "not approved"
 
 Autonomy stays at the lowest level until you run `pitcrew charter approve`. Editing `pitcrew.toml` or `.pitcrew/brain/charter.md` cancels the approval, so approve again after reading the change.
+
+## A worker seems stuck
+
+Antigravity shows nothing until a run ends, so a stuck run can't be seen while it happens. Each run is stopped after `timeout_minutes` (30 by default) and the job fails. Change it per CLI, for example `[runners.agy]` with `timeout_minutes = 15`.
+
+## The dashboard is not open
+
+`pitcrew dashboard` is a separate program that you start; nothing starts it while a hub is working. It opens your browser and prints the address, which includes a one-time token. Keep it running, and use `--no-open` to only print the address. It shows the same jobs as `pitcrew status`.

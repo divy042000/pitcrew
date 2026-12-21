@@ -17,7 +17,7 @@ use pitcrew_core::{Autonomy, CardKind, Config, JobStatus, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::probe::probe_cli;
 use pitcrew_runners::{AgyRunner, ExternalRunner, Runner, SignedIn};
-use pitcrew_store::{JobFilter, LogFilter, RunLog, Store, now_ms};
+use pitcrew_store::{JobFilter, LogFilter, Record, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
 
@@ -639,7 +639,7 @@ pub fn logs(
         card_id: card,
         since_ms: None,
     })?;
-    for record in read.records {
+    for record in join_message_fragments(read.records) {
         writeln!(out, "{}", serde_json::to_string(&record)?)?;
     }
     if read.skipped > 0 {
@@ -893,6 +893,7 @@ fn doctor_config(dir: &Path, out: &mut impl Write, problems: &mut u32) -> Result
     Ok(match open(dir) {
         Ok((repo, loaded)) => {
             writeln!(out, "ok    repository: {}", repo.root().display())?;
+            writeln!(out, "ok    {CONFIG_FILE}: valid")?;
             for warning in &loaded.warnings {
                 writeln!(out, "warn  {CONFIG_FILE}: {warning}")?;
             }
@@ -904,4 +905,75 @@ fn doctor_config(dir: &Path, out: &mut impl Write, problems: &mut u32) -> Result
             Config::default()
         }
     })
+}
+
+/// A worker that streams its answer is logged one fragment at a time, which makes the
+/// log hard to read. Joins each run of `message` events from one job into one record.
+fn join_message_fragments(records: Vec<Record>) -> Vec<Record> {
+    let is_message = |r: &Record| r.kind == "event" && r.data["type"] == "message";
+    let mut joined: Vec<Record> = Vec::with_capacity(records.len());
+    for record in records {
+        if is_message(&record)
+            && let Some(last) = joined.last_mut()
+            && is_message(last)
+            && last.job_id == record.job_id
+            && let Some(more) = record.data["data"]["text"].as_str()
+        {
+            let text = format!("{}{more}", last.data["data"]["text"].as_str().unwrap_or(""));
+            last.data["data"]["text"] = serde_json::Value::String(text);
+            continue;
+        }
+        joined.push(record);
+    }
+    joined
+}
+
+/// Opens `url` in the default browser. Best effort: the URL is printed as well, so a
+/// machine with no browser, or an unusual setup, loses nothing.
+pub fn open_in_browser(url: &str) {
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        // The empty string is the window title `start` expects before a quoted argument.
+        c.args(["/C", "start", ""]);
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let _ = command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fragment(job: Ulid, kind: &str, text: &str) -> Record {
+        let mut r = Record::new("event", json!({"type": kind, "data": {"text": text}}));
+        r.job_id = Some(job);
+        r
+    }
+
+    #[test]
+    fn streamed_fragments_of_one_message_become_one_record() {
+        let (a, b) = (Ulid::from_parts(1, 1), Ulid::from_parts(2, 2));
+        let joined = join_message_fragments(vec![
+            fragment(a, "message", "Created al"),
+            fragment(a, "message", "pha.js"),
+            fragment(a, "completed", "done"),
+            fragment(b, "message", "other"),
+            fragment(b, "message", " job"),
+        ]);
+        let texts: Vec<_> = joined
+            .iter()
+            .map(|r| r.data["data"]["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(texts, ["Created alpha.js", "done", "other job"]);
+    }
 }

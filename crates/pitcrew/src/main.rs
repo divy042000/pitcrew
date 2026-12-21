@@ -75,6 +75,9 @@ enum Command {
         /// Port on 127.0.0.1; 0 picks a free one.
         #[arg(long, default_value_t = 0)]
         port: u16,
+        /// Don't open the page in your browser.
+        #[arg(long)]
+        no_open: bool,
     },
     /// Print the run log as JSON lines.
     Logs {
@@ -176,9 +179,12 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
-        Command::Dashboard { port } => {
+        Command::Dashboard { port, no_open } => {
             let dashboard = Dashboard::bind(dir, port).await?;
             writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
+            if !no_open {
+                commands::open_in_browser(dashboard.url());
+            }
             dashboard.serve().await?;
         }
         Command::Autonomy => commands::autonomy(&dir, &mut out)?,

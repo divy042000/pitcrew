@@ -43,7 +43,6 @@ pub const PAUSE_FILE: &str = ".pitcrew/paused";
 /// How often a waiting job looks for the pause file.
 const PAUSE_CHECK: Duration = Duration::from_millis(200);
 /// Longest a worker may run.
-const WORKER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Longest one acceptance command may run.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Longest summary handed to the hub, to protect its context.
@@ -1691,7 +1690,9 @@ impl JobManager {
                 other => other,
             },
             resume: job.session_id.clone(),
-            timeout: WORKER_TIMEOUT,
+            timeout: Duration::from_secs(
+                60 * u64::from(self.config.runner(&job.cli).timeout_minutes),
+            ),
             commands: if reviewing {
                 Vec::new()
             } else {
