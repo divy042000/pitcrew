@@ -79,6 +79,18 @@ enum Command {
         #[arg(long)]
         no_open: bool,
     },
+    /// Try pitcrew: give one real card to Antigravity and watch it on the dashboard.
+    Demo {
+        /// A model id for the worker (agy's own default if left out).
+        #[arg(long)]
+        model: Option<String>,
+        /// Don't open the dashboard in your browser.
+        #[arg(long)]
+        no_open: bool,
+        /// Where to make the demo project (a new folder under your temporary folder if left out).
+        #[arg(long)]
+        dir: Option<std::path::PathBuf>,
+    },
     /// Print the run log as JSON lines.
     Logs {
         /// Only this card.
@@ -211,6 +223,18 @@ async fn main() -> anyhow::Result<()> {
                 commands::open_in_browser(dashboard.url());
             }
             dashboard.serve().await?;
+        }
+        Command::Demo {
+            model,
+            no_open,
+            dir,
+        } => {
+            let options = pitcrew::demo::DemoOptions {
+                model,
+                open_browser: !no_open,
+                keep_open: true,
+            };
+            pitcrew::demo::command(dir, &options, &mut out).await?;
         }
         Command::Autonomy => commands::autonomy(&dir, &mut out)?,
         Command::Flag { job, reason } => commands::flag(&dir, &job, &reason, &mut out)?,

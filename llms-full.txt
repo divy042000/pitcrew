@@ -48,8 +48,19 @@ read it as "no visible cost", not as proof of savings.
 
 ## Try it in five minutes
 
-You need git, a Rust toolchain and one signed-in AI CLI. There is no release yet, so build from
-source:
+**Fastest way: `pitcrew demo`.** It needs only git and a signed-in Antigravity (`agy`). It makes a
+throwaway project, gives one real card to Antigravity, and opens the dashboard so you can watch the
+job run. Nothing merges until you say so, and it needs no hub and no setup.
+
+```console
+$ pitcrew demo                      # add --model <id> to pick a model, --no-open to skip the browser
+```
+
+After the first release this is one line with no Rust: `npx @divy042000/pitcrew demo`, or
+`curl … | sh && pitcrew demo` (see [install](docs/src/install.md)).
+
+**To set up a real project**, you need git, a Rust toolchain and one signed-in AI CLI. There is no
+release yet, so build from source:
 
 ```console
 $ git clone https://github.com/divy042000/pitcrew.git
@@ -388,6 +399,12 @@ $ git clone https://github.com/divy042000/pitcrew.git
 $ cargo install --path pitcrew/crates/pitcrew
 ```
 
+## Try it with one command
+
+Once `pitcrew` is installed, `pitcrew demo` gives one real card to Antigravity in a throwaway project and opens the dashboard so you can watch it. It needs git and a signed-in `agy`, and no hub. Add `--model <id>` to choose a model and `--no-open` to skip opening the browser.
+
+After the first release, the npm package runs it with no install step: `npx @divy042000/pitcrew demo`. The shell and PowerShell installers only install, so run `pitcrew demo` after them (open a new terminal if the command is not found). These one-liners are unverified until a release exists.
+
 ## After the first release
 
 Once a release exists at <https://github.com/divy042000/pitcrew/releases>, these one-line installers will work. Until then, building from source with `cargo` above is the way in.
@@ -422,6 +439,8 @@ is published by accident.
 <!-- docs/src/quickstart.md -->
 
 # Quickstart
+
+> **Just want to see it work?** Run `pitcrew demo`. It needs only git and a signed-in Antigravity (`agy`): it makes a throwaway project, runs one card and opens the dashboard. The steps below set up a real project.
 
 This takes a few minutes. You need a git repository with at least one commit, one
 AI CLI to talk to (the hub), and Antigravity (`agy`) signed in as a worker.

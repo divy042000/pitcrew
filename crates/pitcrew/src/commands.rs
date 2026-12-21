@@ -956,7 +956,7 @@ fn uses_cli(config: &Config, cli: &str) -> bool {
 
 /// Where Antigravity installs itself on Windows, if it is there. pitcrew has not
 /// seen where it goes on other systems, so it looks nowhere else.
-fn known_agy_location() -> Option<PathBuf> {
+pub(crate) fn known_agy_location() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     let path = PathBuf::from(base).join("agy").join("bin").join("agy.exe");
     path.is_file().then_some(path)

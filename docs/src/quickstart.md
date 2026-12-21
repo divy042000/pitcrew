@@ -1,5 +1,7 @@
 # Quickstart
 
+> **Just want to see it work?** Run `pitcrew demo`. It needs only git and a signed-in Antigravity (`agy`): it makes a throwaway project, runs one card and opens the dashboard. The steps below set up a real project.
+
 This takes a few minutes. You need a git repository with at least one commit, one
 AI CLI to talk to (the hub), and Antigravity (`agy`) signed in as a worker.
 

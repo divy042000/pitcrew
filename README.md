@@ -41,8 +41,19 @@ read it as "no visible cost", not as proof of savings.
 
 ## Try it in five minutes
 
-You need git, a Rust toolchain and one signed-in AI CLI. There is no release yet, so build from
-source:
+**Fastest way: `pitcrew demo`.** It needs only git and a signed-in Antigravity (`agy`). It makes a
+throwaway project, gives one real card to Antigravity, and opens the dashboard so you can watch the
+job run. Nothing merges until you say so, and it needs no hub and no setup.
+
+```console
+$ pitcrew demo                      # add --model <id> to pick a model, --no-open to skip the browser
+```
+
+After the first release this is one line with no Rust: `npx @divy042000/pitcrew demo`, or
+`curl … | sh && pitcrew demo` (see [install](docs/src/install.md)).
+
+**To set up a real project**, you need git, a Rust toolchain and one signed-in AI CLI. There is no
+release yet, so build from source:
 
 ```console
 $ git clone https://github.com/divy042000/pitcrew.git
