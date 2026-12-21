@@ -22,6 +22,10 @@ staff = [\"claude:opus\"]
 kind = \"lead\"
 staff = [\"codex:mid\"]
 
+[org.eng]
+kind = \"engineer\"
+staff = [\"codex:low\"]
+
 [runners.codex]
 max_parallel = 4
 path = \"/usr/local/bin/codex\"
