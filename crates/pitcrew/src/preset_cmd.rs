@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use pitcrew_git::Repo;
 
-use crate::preset::{self, PresetInfo, SaveReport};
+use crate::commands;
+use crate::preset::{self, ApplyPlan, PresetInfo, SaveReport};
 
 fn presets_home() -> Result<PathBuf> {
     preset::home_dir()
@@ -110,6 +111,58 @@ pub fn preset_show(name: &str, out: &mut impl Write) -> Result<()> {
     let home = presets_home()?;
     let info = preset::show(&home, name).map_err(|e| anyhow!("{e}"))?;
     write_preset_info(&info, out)
+}
+
+fn write_apply_plan(name: &str, root: &Path, plan: &ApplyPlan, out: &mut impl Write) -> Result<()> {
+    writeln!(out, "Applying preset {name} to {} would:", root.display())?;
+    for write in &plan.writes {
+        writeln!(out, "{}  {}", write.action, write.path)?;
+    }
+    writeln!(
+        out,
+        "These commands would be allowed to run on your computer, without a sandbox:"
+    )?;
+    if plan.verify_allow.is_empty() {
+        writeln!(out, "  none")?;
+    } else {
+        for command in &plan.verify_allow {
+            writeln!(out, "  {command}")?;
+        }
+    }
+    for note in &plan.notes {
+        writeln!(out, "{note}")?;
+    }
+    Ok(())
+}
+
+/// Previews or applies a named preset to the project containing `dir`.
+pub fn preset_apply(
+    dir: &Path,
+    name: &str,
+    replace: bool,
+    yes: bool,
+    out: &mut impl Write,
+) -> Result<()> {
+    let home = presets_home()?;
+    let repo = Repo::discover(dir)?;
+    let root = repo.root();
+    let plan = preset::plan_apply(root, &home, name, replace).map_err(|e| anyhow!("{e}"))?;
+    write_apply_plan(name, root, &plan, out)?;
+    if !yes {
+        writeln!(
+            out,
+            "Nothing was changed. Run again with --yes to apply it."
+        )?;
+        return Ok(());
+    }
+    preset::apply(root, &home, name, replace).map_err(|e| anyhow!("{e}"))?;
+    commands::skills_sync(root, &mut std::io::sink())?;
+    commands::init(root, None, false, &mut std::io::sink())?;
+    writeln!(
+        out,
+        "applied. Read the commands above, then run: pitcrew charter approve"
+    )?;
+    Ok(())
 }
 
 /// Deletes a named preset.
