@@ -372,7 +372,21 @@ fn init_writes_the_path_of_an_antigravity_that_is_not_on_path() {
     let agy = dir.path().join("no-local-app-data/agy/bin");
     fs::create_dir_all(&agy).unwrap();
     fs::write(agy.join("agy.exe"), "").unwrap();
-    let out = run(dir.path(), &["init"]);
+    // A real Antigravity on the PATH would make `init` skip the setting.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::env::split_paths(&path).filter(|d| {
+        !["agy", "agy.exe", "agy.cmd"]
+            .iter()
+            .any(|name| d.join(name).is_file())
+    }))
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pitcrew"))
+        .arg("init")
+        .current_dir(dir.path())
+        .env("LOCALAPPDATA", dir.path().join("no-local-app-data"))
+        .env("PATH", path)
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", text(&out));
     let config = fs::read_to_string(dir.path().join("pitcrew.toml")).unwrap();
     assert!(config.contains("[runners.agy]"), "{config}");
