@@ -1038,6 +1038,27 @@ limits are only estimated from limit hits. Claude Code's meter moves in steps of
 
 Nothing is sent anywhere. `export` prints to your terminal and you decide what to do with it.
 
+## Warm sessions and learning bundles (off by default)
+
+```toml
+[brain]
+bundle = true
+warm_sessions = true
+max_cards_per_session = 5
+max_session_tokens = 120000
+```
+
+With `warm_sessions`, the first try of a card may continue the session of an earlier card with the
+same worker, model, role and epic, which saves the cost of starting up. A session is dropped when a
+card fails, after `max_cards_per_session` cards or `max_session_tokens` tokens, and when
+`pitcrew mcp` stops. If you have run `pitcrew calibrate overhead` and starting cold costs less than
+a quarter of a card, pitcrew starts cold. A resumed session remembers the earlier card's folder; the
+worker is told to stay in its own, so try this before you rely on it.
+
+With `bundle`, files that merged cards needed beyond the ones they named are suggested to later
+cards in the same folders, and fade if unused. pitcrew also records how much each worker read
+outside what it was given (for Claude Code and Antigravity; Codex reads through shell commands).
+
 ---
 <!-- docs/src/mcp-tools.md -->
 

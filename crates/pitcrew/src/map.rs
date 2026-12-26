@@ -66,3 +66,81 @@ impl ExplorationMap {
         fs::write(path, serde_json::to_vec_pretty(self)?)
     }
 }
+
+/// Tools that read one file, as the CLIs name them.
+const READING_TOOLS: [&str; 4] = ["Read", "read_file", "view_file", "view_file_outline"];
+/// Tools that change a file.
+const WRITING_TOOLS: [&str; 6] = [
+    "Write",
+    "Edit",
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+];
+/// Where a tool's input names the file.
+const PATH_KEYS: [&str; 5] = ["file_path", "Path", "TargetFile", "AbsolutePath", "path"];
+
+impl ExplorationMap {
+    /// Files under `root` read by the tool call just before one that wrote.
+    #[must_use]
+    pub fn read_before_writing(&self, root: &Path) -> BTreeSet<String> {
+        let before = self
+            .tool_calls
+            .windows(2)
+            .filter(|pair| WRITING_TOOLS.contains(&pair[1].tool.as_str()))
+            .map(|pair| pair[0].clone())
+            .collect();
+        Self {
+            tool_calls: before,
+            ..Self::default()
+        }
+        .files_read(root)
+    }
+
+    /// Files under `root` the worker read with a file tool. A CLI that reads
+    /// with shell commands reports none.
+    #[must_use]
+    pub fn files_read(&self, root: &Path) -> BTreeSet<String> {
+        let flat = |s: &str| s.replace('\\', "/");
+        let root = flat(&root.to_string_lossy()).to_ascii_lowercase();
+        let root = root.trim_end_matches('/');
+        self.tool_calls
+            .iter()
+            .filter(|call| READING_TOOLS.contains(&call.tool.as_str()))
+            .filter_map(|call| PATH_KEYS.iter().find_map(|key| call.input[*key].as_str()))
+            .filter_map(|path| {
+                let path = flat(path);
+                if !Path::new(&path).is_absolute() && !path.starts_with('/') {
+                    return Some(path);
+                }
+                let head = path.get(..root.len())?;
+                let rest = path.get(root.len()..)?.strip_prefix('/')?;
+                head.eq_ignore_ascii_case(root).then(|| rest.to_string())
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_inside_the_folder_are_listed_relative_to_it() {
+        let mut map = ExplorationMap::default();
+        for (tool, input) in [
+            ("Read", json!({"file_path": "C:\\work\\src\\a.rs"})),
+            ("view_file", json!({"AbsolutePath": "C:/other/b.rs"})),
+            ("Write", json!({"file_path": "C:\\work\\c.rs"})),
+        ] {
+            map.record(&Event::ToolCall {
+                tool: tool.into(),
+                input,
+            });
+        }
+        let read: Vec<_> = map.files_read(Path::new("C:\\work")).into_iter().collect();
+        assert_eq!(read, ["src/a.rs"]);
+    }
+}

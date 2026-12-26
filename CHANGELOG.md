@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Warm sessions (`[brain] warm_sessions`, off by default), bundles that learn which files cards need, and an exploration ratio per attempt.
+
 - `pitcrew calibrate overhead|show|export`: startup cost per worker and per-model weights fitted from your own usage meter readings.
 
 - Built-in Codex and Claude Code workers. Claude Code stays off unless you turn it on; Codex has not yet been checked against a signed-in run.

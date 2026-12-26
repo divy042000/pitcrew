@@ -4,6 +4,7 @@
 pub mod bundle;
 pub mod docs;
 pub mod instructions;
+pub mod learned;
 pub mod map;
 pub mod recipes;
 pub mod search;

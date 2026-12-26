@@ -55,6 +55,13 @@ pub fn build(brain: &Path, index: &Index, card: &TaskCard, budget_tokens: usize)
             items.push((path, text));
         }
     }
+    let learned = crate::learned::suggest(brain, &card.files_in_scope);
+    if !learned.is_empty() {
+        items.push((
+            "files earlier cards here needed".to_string(),
+            learned.join("\n"),
+        ));
+    }
     let recipes = crate::recipes::read(brain, card.kind.as_str());
     if let Some(text) = crate::recipes::hint(&recipes) {
         items.push(("hint".to_string(), text));

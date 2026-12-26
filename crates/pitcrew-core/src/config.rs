@@ -426,6 +426,24 @@ pub struct BrainSettings {
     /// missing file, the worktree is widened to everything and the checks rerun.
     #[serde(default)]
     pub sparse_max_files: usize,
+    /// Let a worker continue the session of an earlier card of the same epic,
+    /// instead of starting cold. Off until it has been measured to help.
+    #[serde(default)]
+    pub warm_sessions: bool,
+    /// Cards one session may do before it is retired.
+    #[serde(default = "default_session_cards")]
+    pub max_cards_per_session: u32,
+    /// Tokens one session may take in before it is retired.
+    #[serde(default = "default_session_tokens")]
+    pub max_session_tokens: u64,
+}
+
+fn default_session_cards() -> u32 {
+    5
+}
+
+fn default_session_tokens() -> u64 {
+    120_000
 }
 
 fn default_budget() -> usize {
@@ -438,6 +456,9 @@ impl Default for BrainSettings {
             bundle: false,
             budget_tokens: default_budget(),
             sparse_max_files: 0,
+            warm_sessions: false,
+            max_cards_per_session: default_session_cards(),
+            max_session_tokens: default_session_tokens(),
         }
     }
 }

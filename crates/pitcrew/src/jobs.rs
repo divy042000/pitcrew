@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
 use pitcrew_core::backlog::{Facts, backlog_may_start};
+use pitcrew_core::calibrate::prefer_warm;
 use pitcrew_core::ledger::{escalation_rate, expected_tokens, staff_record};
 use pitcrew_core::org::{RoleKind, available_staff, entry_levels};
 use pitcrew_core::quota::{Window, weigh};
@@ -227,6 +228,20 @@ pub struct JobResult {
     pub reviews: Vec<Review>,
 }
 
+/// What a warm session may be reused for: worker, model, role and epic.
+type SessionKey = (String, Option<String>, Option<String>, String);
+
+/// One warm session.
+struct Session {
+    id: String,
+    cards: u32,
+    tokens: u64,
+}
+
+/// Told to a worker whose session began in another card's folder.
+const NEW_FOLDER: &str = "The earlier task in this session is finished. You are now in a new \
+    folder for a new task: use only paths inside the current folder.\n\n";
+
 /// Releases a runner's terminal slot when the run ends.
 struct SlotGuard {
     jobs: Arc<JobManager>,
@@ -269,6 +284,8 @@ pub struct JobManager {
     taken: Mutex<BTreeMap<String, BTreeSet<u32>>>,
     /// The last usage meter reading each runner sent during a run.
     meters: Mutex<HashMap<String, f64>>,
+    /// Sessions free to take another card, for as long as this process lives.
+    sessions: Mutex<HashMap<SessionKey, Session>>,
     /// The charter as it was when this process started. Autonomy only counts
     /// while the approved charter is still exactly this one.
     charter: Option<String>,
@@ -311,6 +328,7 @@ impl JobManager {
             hub_client: Mutex::default(),
             taken: Mutex::default(),
             meters: Mutex::default(),
+            sessions: Mutex::default(),
             charter,
         }))
     }
@@ -1506,6 +1524,15 @@ impl JobManager {
         runner: Arc<dyn Runner>,
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<(), JobError> {
+        let key = self.session_key(&job, &card);
+        let mut used = (0, 0);
+        if let Some(session) = key.as_ref().and_then(|k| self.take_session(k)) {
+            used = (session.cards, session.tokens);
+            job = self.store.update(job.id, |j| {
+                j.session_id = Some(session.id);
+                j.warm = true;
+            })?;
+        }
         let stopped = |j: &mut Job| j.status = JobStatus::Cancelled;
         let mut worktree = None;
         let (outcome, worktree) = loop {
@@ -1573,9 +1600,101 @@ impl JobManager {
             job = self.pause(&job, &card, &worktree, outcome)?;
         };
         let after = self.meter(&job.cli, runner.as_ref()).await;
-        let job = self.store.update(job.id, |j| j.meter_after = after)?;
+        let exploration = self.exploration(job.id, &card, &worktree.path);
+        let job = self.store.update(job.id, |j| {
+            j.meter_after = after;
+            j.exploration = exploration;
+        })?;
+        let session = outcome.session_id.clone().map(|id| {
+            let taken =
+                outcome.usage.input_tokens.unwrap_or(0) + outcome.usage.output_tokens.unwrap_or(0);
+            Session {
+                id,
+                cards: used.0 + 1,
+                tokens: used.1 + taken,
+            }
+        });
         self.conclude(&job, &card, &worktree, outcome, cancelled)
-            .await
+            .await?;
+        // Only a session whose card passed is worth continuing.
+        if let Some((key, session)) = key.zip(session)
+            && self.store.get(job.id)?.status == JobStatus::Succeeded
+        {
+            self.keep_session(key, session);
+        }
+        Ok(())
+    }
+
+    /// The warm session this job could continue or leave behind. None unless
+    /// `[brain] warm_sessions` is on and the card belongs to an epic.
+    fn session_key(&self, job: &Job, card: &TaskCard) -> Option<SessionKey> {
+        let fresh = job.purpose == Purpose::Build
+            && job.attempt == 1
+            && job.pauses == 0
+            && job.session_id.is_none();
+        (self.config.brain.warm_sessions && fresh)
+            .then(|| card.epic.clone())
+            .flatten()
+            .map(|epic| (job.cli.clone(), job.model.clone(), job.role.clone(), epic))
+    }
+
+    /// Takes a free session, unless starting cold is known to cost too little to
+    /// be worth avoiding.
+    fn take_session(&self, key: &SessionKey) -> Option<Session> {
+        let startup = crate::calibrate_cmd::load(self.repo.root())
+            .into_iter()
+            .find(|o| o.cli == key.0 && o.model == key.1);
+        if startup.is_some_and(|o| !prefer_warm(o.tokens, DEFAULT_CARD_TOKENS)) {
+            return None;
+        }
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.remove(key)
+    }
+
+    /// Keeps a session for the next card, unless it is due to be retired.
+    fn keep_session(&self, key: SessionKey, session: Session) {
+        let brain = &self.config.brain;
+        if session.cards >= brain.max_cards_per_session
+            || session.tokens >= brain.max_session_tokens
+        {
+            return;
+        }
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.insert(key, session);
+    }
+
+    /// Files read that the card didn't name or suggest, per file it did. `None`
+    /// when the CLI reported no file reads.
+    fn exploration(&self, id: Ulid, card: &TaskCard, root: &Path) -> Option<f64> {
+        let read = ExplorationMap::load(&self.map_path(id)).files_read(root);
+        if read.is_empty() {
+            return None;
+        }
+        let mut given: BTreeSet<String> = card.files_in_scope.iter().cloned().collect();
+        given.extend(pitcrew_brain::learned::suggest(
+            &self.brain(),
+            &card.files_in_scope,
+        ));
+        let outside = read.difference(&given).count();
+        #[allow(clippy::cast_precision_loss)]
+        Some(outside as f64 / given.len().max(1) as f64)
+    }
+
+    /// Remembers the files a merged job needed beyond those its card named.
+    fn learn(&self, job: &Job, changed: &[String]) {
+        let (Ok(card), Some(root)) = (self.card(&job.card_id), &job.worktree) else {
+            return;
+        };
+        let map = ExplorationMap::load(&self.map_path(job.id));
+        let mut needed = map.read_before_writing(root);
+        needed.extend(
+            map.files_read(root)
+                .into_iter()
+                .filter(|f| changed.contains(f)),
+        );
+        let needed: Vec<String> = needed.into_iter().collect();
+        // A lost lesson is not a failure of the merge.
+        let _ = pitcrew_brain::learned::record(&self.brain(), &card.files_in_scope, &needed);
     }
 
     /// The usage meter now: what the CLI says, else the last reading it sent.
@@ -1775,6 +1894,7 @@ impl JobManager {
             self.review_prompt(card, &self.repo.diff(worktree, None)?)
         } else {
             match (job.pauses, &job.session_id) {
+                (0, _) if job.warm => format!("{NEW_FOLDER}{}", self.build_prompt(job, card)),
                 (0, _) => self.build_prompt(job, card),
                 (_, Some(_)) => CONTINUE.to_string(),
                 (_, None) => format!("{}\n{CONTINUE}", self.build_prompt(job, card)),
@@ -2541,6 +2661,7 @@ impl JobManager {
         }
         self.summarise(&job, &files);
         self.remember(&job);
+        self.learn(&job, &files);
         self.repo.remove(&wt)?;
         Ok(())
     }
