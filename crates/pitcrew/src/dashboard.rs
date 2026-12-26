@@ -28,6 +28,7 @@ use crate::dashboard_settings::{self, DashboardSettings};
 use crate::inbox;
 use crate::jobs::{Approver, JobManager, PAUSE_FILE};
 use crate::preset;
+use crate::terminal::{self, Terminals};
 
 const PAGE: &str = include_str!("dashboard.html");
 const TOKEN_HEADER: &str = "x-pitcrew-token";
@@ -49,6 +50,11 @@ pub struct Dashboard {
 impl Dashboard {
     /// Binds to `port` on the loopback address; `0` picks a free one.
     pub async fn bind(dir: PathBuf, port: u16) -> anyhow::Result<Self> {
+        Self::bind_with(dir, port, false).await
+    }
+
+    /// `bind`, also serving the CLIs' own terminals when `terminals` is true.
+    pub async fn bind_with(dir: PathBuf, port: u16, terminals: bool) -> anyhow::Result<Self> {
         let repo = Repo::discover(&dir)?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
         let port = listener.local_addr()?.port();
@@ -57,7 +63,7 @@ impl Dashboard {
         let url = format!("http://127.0.0.1:{port}/?token={token}");
         Ok(Self {
             listener,
-            router: router(repo, token, port),
+            router: build(repo, token, port, preset::home_dir(), terminals),
             url,
         })
     }
@@ -86,6 +92,25 @@ pub fn router(repo: Repo, token: String, port: u16) -> Router {
 
 /// The dashboard's routes with an explicit presets folder.
 pub fn router_with(repo: Repo, token: String, port: u16, presets_home: Option<PathBuf>) -> Router {
+    build(repo, token, port, presets_home, false)
+}
+
+fn build(
+    repo: Repo,
+    token: String,
+    port: u16,
+    presets_home: Option<PathBuf>,
+    terminals: bool,
+) -> Router {
+    let extra = if terminals {
+        let state = Arc::new(Terminals::new(repo.root().to_path_buf(), port));
+        Router::new()
+            .route("/terminal", get(terminal::page))
+            .route("/terminal/ws", get(terminal::socket))
+            .with_state(state)
+    } else {
+        Router::new()
+    };
     let project = Arc::new(Project {
         repo,
         token,
@@ -93,7 +118,7 @@ pub fn router_with(repo: Repo, token: String, port: u16, presets_home: Option<Pa
         presets_home,
     });
     Router::new()
-        .route("/", get(|| async { Html(PAGE) }))
+        .route("/", get(move || async move { Html(front(terminals)) }))
         .route("/api/state", get(state))
         .route("/api/diff", get(diff))
         .route("/api/decide", post(decide))
@@ -102,8 +127,21 @@ pub fn router_with(repo: Repo, token: String, port: u16, presets_home: Option<Pa
         .route("/api/skill", post(skill))
         .route("/api/settings", post(settings))
         .route("/api/preset", post(preset_action))
-        .layer(middleware::from_fn_with_state(project.clone(), guard))
-        .with_state(project)
+        .with_state(project.clone())
+        .merge(extra)
+        .layer(middleware::from_fn_with_state(project, guard))
+}
+
+/// The dashboard page, with a link to the terminals when they are served.
+fn front(terminals: bool) -> String {
+    // The token is already in this page's address.
+    let link = if terminals {
+        "\n      <a href=\"/terminal\" class=\"tab\" \
+         onclick=\"this.href='/terminal'+location.search\">Terminals</a>"
+    } else {
+        ""
+    };
+    PAGE.replace("<!--TERMINALS-->", link)
 }
 
 /// Whether a request names this computer and carries the token.

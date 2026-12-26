@@ -16,3 +16,4 @@ pub mod map;
 pub mod mcp;
 pub mod preset;
 pub mod preset_cmd;
+mod terminal;

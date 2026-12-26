@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pitcrew terminals</title>
+<style>/*XTERM_CSS*/
+html, body { height: 100%; margin: 0; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+body { display: flex; flex-direction: column; }
+header { display: flex; gap: .5rem; align-items: center; padding: .5rem; flex-wrap: wrap; }
+button, a { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: .25rem .75rem; text-decoration: none; cursor: pointer; font: inherit; }
+button:focus-visible, a:focus-visible { outline: 2px solid #6af; }
+#note { color: #999; }
+#screen { flex: 1; min-height: 0; padding: .5rem; }
+</style>
+</head>
+<body>
+<header>
+  <a id="back">Dashboard</a>
+  <button data-cli="claude">Claude Code</button>
+  <button data-cli="codex">Codex</button>
+  <button data-cli="agy">Antigravity</button>
+  <span id="note">Each CLI runs as you, in this project. Closing the page stops it.</span>
+</header>
+<main id="screen"></main>
+<script>/*XTERM_JS*/</script>
+<script>/*FIT_JS*/</script>
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token");
+document.getElementById("back").href = "/?token=" + encodeURIComponent(token);
+const note = document.getElementById("note");
+const term = new Terminal({ cursorBlink: true });
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById("screen"));
+let socket = null;
+const size = () => {
+  fit.fit();
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ resize: [term.cols, term.rows] }));
+  }
+};
+addEventListener("resize", size);
+term.onData((data) => {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
+});
+for (const button of document.querySelectorAll("button[data-cli]")) {
+  button.addEventListener("click", () => {
+    if (socket) socket.close();
+    term.reset();
+    const query = new URLSearchParams({ token, cli: button.dataset.cli });
+    const mine = new WebSocket("ws://" + location.host + "/terminal/ws?" + query);
+    socket = mine;
+    mine.binaryType = "arraybuffer";
+    mine.onopen = () => { note.textContent = button.textContent + " is running"; size(); term.focus(); };
+    mine.onmessage = (event) => term.write(new Uint8Array(event.data));
+    mine.onclose = () => { if (socket === mine) note.textContent = "Stopped. Pick a CLI to start again."; };
+  });
+}
+size();
+</script>
+</body>
+</html>

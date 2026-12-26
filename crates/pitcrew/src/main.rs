@@ -98,6 +98,10 @@ enum Command {
         /// Don't open the page in your browser.
         #[arg(long)]
         no_open: bool,
+        /// Also serve the CLIs' own terminals at /terminal. Anyone with the
+        /// page's address can then type into them.
+        #[arg(long)]
+        terminals: bool,
     },
     /// Try pitcrew: give one real card to Antigravity and watch it on the dashboard.
     Demo {
@@ -350,14 +354,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
-        Command::Dashboard { port, no_open } => {
-            let dashboard = Dashboard::bind(dir, port).await?;
-            writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
-            if !no_open {
-                commands::open_in_browser(dashboard.url());
-            }
-            dashboard.serve().await?;
-        }
+        Command::Dashboard {
+            port,
+            no_open,
+            terminals,
+        } => dashboard(dir, port, no_open, terminals, &mut out).await?,
         Command::Demo {
             model,
             no_open,
@@ -501,4 +502,24 @@ fn experiment(
         }
         ExperimentAction::Status => experiment_cmd::status(dir, out),
     }
+}
+
+async fn dashboard(
+    dir: PathBuf,
+    port: u16,
+    no_open: bool,
+    terminals: bool,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    let dashboard = Dashboard::bind_with(dir, port, terminals).await?;
+    writeln!(out, "open {}\nstop it with Ctrl-C", dashboard.url())?;
+    if terminals {
+        let page = dashboard.url().replace("/?", "/terminal?");
+        writeln!(out, "terminals: {page}")?;
+    }
+    if !no_open {
+        commands::open_in_browser(dashboard.url());
+    }
+    dashboard.serve().await?;
+    Ok(())
 }

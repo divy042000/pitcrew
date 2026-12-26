@@ -530,3 +530,17 @@ with a sequential test, so looking often doesn't make a false result more likely
 `.pitcrew/experiments/` is fixed once the first card is assigned; change it and it is ignored.
 
 Expect to need dozens of control cards, which at a 10% share means hundreds of cards.
+
+## Terminals on the dashboard (off by default)
+
+```console
+$ pitcrew dashboard --terminals
+```
+
+Adds a page where you can use `claude`, `codex` or `agy` in their own terminals, in the project
+folder, signed in as you. Nothing else can be started from it, and pitcrew keeps none of what you
+type. It listens on this computer only, and needs the token in the address and a request from the
+page itself. **Anyone who has that address can type into your CLIs**, so don't share it.
+
+The CLI runs unmodified and shows its own sign-in. Anthropic allows that; whether each vendor's
+terms cover a terminal hosted in another tool's page has not been confirmed with them.
