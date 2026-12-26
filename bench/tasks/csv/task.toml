@@ -1,0 +1,3 @@
+title = "Parse a CSV line"
+goal = """Implement parseCsvLine(line) in parseCsvLine.js: split on commas; a field in double quotes may hold commas, and two double quotes inside it mean one."""
+check = "node --test"

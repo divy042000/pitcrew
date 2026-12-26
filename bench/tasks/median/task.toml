@@ -1,0 +1,3 @@
+title = "Fix the median"
+goal = """median.js has bugs. median(numbers) must return the middle value, or the mean of the two middle values, without changing the input, and null for an empty array."""
+check = "node --test"

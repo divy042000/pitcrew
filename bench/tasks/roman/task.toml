@@ -1,0 +1,3 @@
+title = "Roman numerals"
+goal = """Implement toRoman(n) in toRoman.js for integers 1 to 3999. Throw a RangeError outside that range or for non-integers."""
+check = "node --test"

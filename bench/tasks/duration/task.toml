@@ -1,0 +1,3 @@
+title = "Parse durations"
+goal = """Implement parseDuration(text) in parseDuration.js returning seconds. Units h, m and s, in that order, each optional but at least one, e.g. 1h30m or 45s. Throw an Error for anything else."""
+check = "node --test"

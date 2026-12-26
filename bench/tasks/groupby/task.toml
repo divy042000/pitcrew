@@ -1,0 +1,3 @@
+title = "Group by key"
+goal = """Implement groupBy(items, key) in groupBy.js returning a plain object of arrays in input order. key is a property name or a function. It must work for keys such as __proto__ or constructor."""
+check = "node --test"

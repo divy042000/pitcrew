@@ -1,0 +1,3 @@
+title = "Chunk an array"
+goal = """Implement chunk(items, size) in chunk.js: split into arrays of at most size items, without changing the input. Throw a RangeError unless size is a positive integer."""
+check = "node --test"

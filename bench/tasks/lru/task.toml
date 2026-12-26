@@ -1,0 +1,3 @@
+title = "LRU cache"
+goal = """Implement the class LruCache in LruCache.js with constructor(capacity), get(key) returning undefined when absent, and set(key, value). Reading or writing a key makes it the most recent; going over capacity drops the least recent."""
+check = "node --test"

@@ -1,0 +1,3 @@
+title = "Merge intervals"
+goal = """Implement mergeIntervals(list) in mergeIntervals.js: given [start, end] pairs in any order, return sorted pairs with overlapping or touching ones merged, without changing the input."""
+check = "node --test"

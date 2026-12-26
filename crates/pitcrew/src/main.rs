@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
+use pitcrew::bench;
 use pitcrew::calibrate_cmd;
 use pitcrew::commands;
 use pitcrew::dashboard::Dashboard;
@@ -36,6 +37,11 @@ enum Command {
     Status,
     /// Show how each worker has done: pass rate and tokens per accepted task.
     Stats,
+    /// Run the benchmark tasks and compare workers, with and without pitcrew.
+    Bench {
+        #[command(subcommand)]
+        action: BenchAction,
+    },
     /// Measure what a worker costs to start and what each model uses.
     Calibrate {
         #[command(subcommand)]
@@ -170,6 +176,31 @@ enum Command {
     Completions {
         /// Which shell.
         shell: Shell,
+    },
+}
+
+#[derive(Subcommand)]
+enum BenchAction {
+    /// Run the tasks. Each run uses your allowance.
+    Run {
+        /// Folder of tasks (`bench/tasks` if left out).
+        #[arg(long)]
+        tasks: Option<PathBuf>,
+        /// Only these tasks.
+        #[arg(long = "task")]
+        only: Vec<String>,
+        /// Only these workers.
+        #[arg(long = "cli")]
+        clis: Vec<String>,
+        /// `solo` or `pitcrew` (both if left out).
+        #[arg(long = "arm")]
+        arms: Vec<String>,
+        /// A model id.
+        #[arg(long)]
+        model: Option<String>,
+        /// Times each task runs.
+        #[arg(long, default_value_t = 1)]
+        runs: u32,
     },
 }
 
@@ -311,6 +342,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Unpause { epic } => commands::unpause(&dir, &epic, &mut out)?,
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
+        Command::Bench { action } => bench_run(&dir, action, &mut out).await?,
         Command::Calibrate { action } => calibrate(&dir, action, &mut out).await?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
@@ -386,4 +418,21 @@ async fn calibrate(
         CalibrateAction::Show => calibrate_cmd::show(dir, out),
         CalibrateAction::Export => calibrate_cmd::export(dir, out),
     }
+}
+
+async fn bench_run(
+    dir: &std::path::Path,
+    action: BenchAction,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    let BenchAction::Run {
+        tasks,
+        only,
+        clis,
+        arms,
+        model,
+        runs,
+    } = action;
+    let options = bench::Options { model, runs, arms };
+    bench::command(dir, tasks.as_deref(), &clis, &only, &options, out).await
 }

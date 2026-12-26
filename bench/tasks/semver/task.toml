@@ -1,0 +1,3 @@
+title = "Compare versions"
+goal = """Implement compareVersions(a, b) in compareVersions.js for MAJOR.MINOR.PATCH with an optional -prerelease: return -1, 0 or 1. A prerelease sorts before its release; prerelease parts split on dots compare numerically when both are numbers, else as text, and a shorter list sorts first."""
+check = "node --test"
