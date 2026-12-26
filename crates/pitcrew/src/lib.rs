@@ -1,6 +1,7 @@
 //! The parts of the `pitcrew` program.
 
 pub mod breaker;
+pub mod calibrate_cmd;
 pub mod charter;
 pub mod commands;
 pub mod config_edit;

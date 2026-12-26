@@ -84,6 +84,7 @@ mod tests {
             kind: Some(kind),
             role: None,
             purpose: Purpose::Build,
+            ..LedgerEntry::blank("x")
         }
     }
 

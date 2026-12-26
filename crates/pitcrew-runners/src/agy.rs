@@ -426,6 +426,12 @@ impl Runner for AgyRunner {
         }
     }
 
+    async fn meter(&self) -> Option<f64> {
+        let here = std::env::current_dir().ok()?;
+        let program = self.program(&here)?;
+        meter_from_usage(&usage_output(&program, &here, self.env.clone()).await?)
+    }
+
     async fn start(
         &self,
         request: RunRequest,
@@ -510,6 +516,11 @@ impl Runner for AgyRunner {
 
 /// When agy's quota comes back, from `agy usage`, if it says.
 async fn quota_reset(program: &Path, cwd: &Path) -> Option<u64> {
+    reset_from_usage(&usage_output(program, cwd, Vec::new()).await?)
+}
+
+/// What `agy usage` prints.
+async fn usage_output(program: &Path, cwd: &Path, env: Vec<(String, String)>) -> Option<String> {
     let spec = Spec {
         program: program.to_path_buf(),
         args: vec!["usage".into()],
@@ -517,7 +528,7 @@ async fn quota_reset(program: &Path, cwd: &Path) -> Option<u64> {
         stdin: None,
         timeout: Duration::from_secs(20),
         keep_env: Vec::new(),
-        env: Vec::new(),
+        env,
     };
     let (_keep, never) = watch::channel(false);
     let mut out = String::new();
@@ -527,7 +538,23 @@ async fn quota_reset(program: &Path, cwd: &Path) -> Option<u64> {
     })
     .await
     .ok()?;
-    reset_from_usage(&out)
+    Some(out)
+}
+
+/// The share of the five-hour limits spent, summed over model groups, so that a
+/// job on any group moves it.
+#[must_use]
+pub fn meter_from_usage(output: &str) -> Option<f64> {
+    let used: Vec<f64> = output
+        .lines()
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split('\t').collect();
+            cols.get(1)?.contains("Five Hour").then_some(())?;
+            let left = cols.get(2)?.trim().trim_end_matches('%');
+            Some(1.0 - left.parse::<f64>().ok()? / 100.0)
+        })
+        .collect();
+    (!used.is_empty()).then(|| used.iter().sum())
 }
 
 /// The failure to report when agy ended without a result line.
@@ -679,6 +706,9 @@ mod tests {
             parse_time("2026-12-27T21:13:15Z")
         );
         assert_eq!(reset_from_usage("nothing useful"), None);
+        let spent = ok.replace("100%\t2026-12-21", "75%\t2026-12-21");
+        assert_eq!(meter_from_usage(&spent), Some(0.25));
+        assert_eq!(meter_from_usage("nothing useful"), None);
         // 2026-12-21T00:00:00Z is 20,808 days after the epoch.
         assert_eq!(
             parse_time("2026-12-21T00:00:00Z"),

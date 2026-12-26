@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
+use pitcrew::calibrate_cmd;
 use pitcrew::commands;
 use pitcrew::dashboard::Dashboard;
 use pitcrew::preset_cmd;
@@ -35,6 +36,11 @@ enum Command {
     Status,
     /// Show how each worker has done: pass rate and tokens per accepted task.
     Stats,
+    /// Measure what a worker costs to start and what each model uses.
+    Calibrate {
+        #[command(subcommand)]
+        action: CalibrateAction,
+    },
     /// List changes waiting for your approval.
     Inbox,
     /// Merge one job's change into your branch.
@@ -168,6 +174,26 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum CalibrateAction {
+    /// Run an empty task on each worker and record what it costs. Uses a little allowance.
+    Overhead {
+        /// Only this worker.
+        #[arg(long)]
+        cli: Option<String>,
+        /// A model id.
+        #[arg(long)]
+        model: Option<String>,
+        /// Runs to take the median of.
+        #[arg(long, default_value_t = 3)]
+        runs: u32,
+    },
+    /// Show startup costs and the fitted weights.
+    Show,
+    /// Print the fitted numbers as JSON, to share if you choose to.
+    Export,
+}
+
+#[derive(Subcommand)]
 enum CharterAction {
     /// Approve the charter as it is now.
     Approve,
@@ -285,6 +311,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Unpause { epic } => commands::unpause(&dir, &epic, &mut out)?,
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
+        Command::Calibrate { action } => calibrate(&dir, action, &mut out).await?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
         Command::FakeNotify { file } => commands::fake_notify(&file)?,
@@ -345,4 +372,18 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn calibrate(
+    dir: &std::path::Path,
+    action: CalibrateAction,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    match action {
+        CalibrateAction::Overhead { cli, model, runs } => {
+            calibrate_cmd::overhead(dir, cli.as_deref(), model.as_deref(), runs, out).await
+        }
+        CalibrateAction::Show => calibrate_cmd::show(dir, out),
+        CalibrateAction::Export => calibrate_cmd::export(dir, out),
+    }
 }

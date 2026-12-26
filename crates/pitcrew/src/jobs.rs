@@ -267,6 +267,8 @@ pub struct JobManager {
     hub_client: Mutex<Option<String>>,
     /// Terminal slot numbers currently held, per runner name.
     taken: Mutex<BTreeMap<String, BTreeSet<u32>>>,
+    /// The last usage meter reading each runner sent during a run.
+    meters: Mutex<HashMap<String, f64>>,
     /// The charter as it was when this process started. Autonomy only counts
     /// while the approved charter is still exactly this one.
     charter: Option<String>,
@@ -308,6 +310,7 @@ impl JobManager {
             hub_seen_ms: AtomicU64::new(now_ms()),
             hub_client: Mutex::default(),
             taken: Mutex::default(),
+            meters: Mutex::default(),
             charter,
         }))
     }
@@ -1475,6 +1478,12 @@ impl JobManager {
             kind: card.as_ref().map(|c| c.kind),
             role: job.role.clone(),
             purpose: job.purpose,
+            started_ms: job.started_ms,
+            meter_before: job.meter_before,
+            meter_after: job.meter_after,
+            arm: job.arm.clone(),
+            exploration: job.exploration,
+            warm: job.warm,
         };
         let written = self
             .store
@@ -1530,6 +1539,11 @@ impl JobManager {
 
             let _beat = self.heartbeat(job.id);
             let started = Instant::now();
+            // Only the first run of a job: the change since then is the job's.
+            if job.meter_before.is_none() {
+                let before = self.meter(&job.cli, runner.as_ref()).await;
+                job = self.store.update(job.id, |j| j.meter_before = before)?;
+            }
             let mut outcome = self
                 .work(&job, &card, &worktree, runner.clone(), &mut cancelled)
                 .await?;
@@ -1544,6 +1558,11 @@ impl JobManager {
                 outcome.session_id.clone_from(&job.session_id);
             }
 
+            if let Some(used) = outcome.meter {
+                let mut meters = self.meters.lock().unwrap_or_else(PoisonError::into_inner);
+                meters.insert(job.cli.clone(), used);
+            }
+
             let at_limit = matches!(
                 outcome.error,
                 Some((ErrorCode::RateLimited | ErrorCode::QuotaExhausted, _))
@@ -1553,8 +1572,19 @@ impl JobManager {
             }
             job = self.pause(&job, &card, &worktree, outcome)?;
         };
+        let after = self.meter(&job.cli, runner.as_ref()).await;
+        let job = self.store.update(job.id, |j| j.meter_after = after)?;
         self.conclude(&job, &card, &worktree, outcome, cancelled)
             .await
+    }
+
+    /// The usage meter now: what the CLI says, else the last reading it sent.
+    async fn meter(&self, cli: &str, runner: &dyn Runner) -> Option<f64> {
+        if let Some(now) = runner.meter().await {
+            return Some(now);
+        }
+        let meters = self.meters.lock().unwrap_or_else(PoisonError::into_inner);
+        meters.get(cli).copied()
     }
 
     /// Adds one run to its CLI's usage window, and notes a limit if it hit one.

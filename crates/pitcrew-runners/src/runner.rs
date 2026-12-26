@@ -74,6 +74,8 @@ pub struct Outcome {
     pub error: Option<(ErrorCode, String)>,
     /// When a usage limit resets, if the run hit one and the CLI said.
     pub resets_at_ms: Option<u64>,
+    /// The last usage meter reading the CLI sent.
+    pub meter: Option<f64>,
 }
 
 impl Outcome {
@@ -85,6 +87,7 @@ impl Outcome {
             Event::Completed { text } => self.final_text = Some(text.clone()),
             Event::Failed { code, message } => self.error = Some((*code, message.clone())),
             Event::RateLimited { resets_at_ms, .. } => self.resets_at_ms = *resets_at_ms,
+            Event::Meter { used } => self.meter = Some(*used),
             _ => {}
         }
     }
@@ -136,6 +139,12 @@ pub trait Runner: Send + Sync {
 
     /// Looks for the program and its status, without reading credential files.
     async fn probe(&self) -> Probe;
+
+    /// How much of the usage meter is spent, if the CLI can say without running
+    /// a task. Only the difference between two readings means anything.
+    async fn meter(&self) -> Option<f64> {
+        None
+    }
 
     /// Starts a task and returns at once. Events arrive on `events`; the last
     /// one is `completed` or `failed`.

@@ -173,6 +173,21 @@ pub struct Job {
     /// The name of the hub client that asked for it.
     #[serde(default)]
     pub delegated_by: Option<String>,
+    /// The usage meter before and after the run, as a share of the window.
+    #[serde(default)]
+    pub meter_before: Option<f64>,
+    /// See `meter_before`.
+    #[serde(default)]
+    pub meter_after: Option<f64>,
+    /// The experiment arm, when the card was part of one.
+    #[serde(default)]
+    pub arm: Option<String>,
+    /// Files read outside the context bundle, per file in it.
+    #[serde(default)]
+    pub exploration: Option<f64>,
+    /// Whether the worker continued an earlier card's session.
+    #[serde(default)]
+    pub warm: bool,
 }
 
 impl Job {
@@ -212,6 +227,11 @@ impl Job {
             started_ms: None,
             slot: None,
             delegated_by: None,
+            meter_before: None,
+            meter_after: None,
+            arm: None,
+            exploration: None,
+            warm: false,
         }
     }
 

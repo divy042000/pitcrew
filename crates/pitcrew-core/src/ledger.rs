@@ -51,9 +51,56 @@ pub struct LedgerEntry {
     /// Why the job was started.
     #[serde(default)]
     pub purpose: Purpose,
+    /// When the worker began, milliseconds since the Unix epoch.
+    #[serde(default)]
+    pub started_ms: Option<u64>,
+    /// The usage meter before the run, as a share of the window.
+    #[serde(default)]
+    pub meter_before: Option<f64>,
+    /// The usage meter after it.
+    #[serde(default)]
+    pub meter_after: Option<f64>,
+    /// The experiment arm, when the card was part of one.
+    #[serde(default)]
+    pub arm: Option<String>,
+    /// Files read outside the context bundle, per file in it.
+    #[serde(default)]
+    pub exploration: Option<f64>,
+    /// Whether the worker continued an earlier card's session.
+    #[serde(default)]
+    pub warm: bool,
 }
 
 impl LedgerEntry {
+    /// An entry for `cli` with nothing measured yet.
+    #[must_use]
+    pub fn blank(cli: &str) -> Self {
+        Self {
+            job_id: Ulid::nil(),
+            card_id: String::new(),
+            cli: cli.to_string(),
+            model: None,
+            difficulty: None,
+            risk: None,
+            attempt: 1,
+            status: JobStatus::Succeeded,
+            error: None,
+            usage: Usage::default(),
+            checked: false,
+            ended_ms: 0,
+            pauses: 0,
+            kind: None,
+            role: None,
+            purpose: Purpose::default(),
+            started_ms: None,
+            meter_before: None,
+            meter_after: None,
+            arm: None,
+            exploration: None,
+            warm: false,
+        }
+    }
+
     /// The worker's change passed the card's checks.
     #[must_use]
     pub fn passed(&self) -> bool {
@@ -283,6 +330,7 @@ mod tests {
             kind: None,
             role: None,
             purpose: Purpose::default(),
+            ..LedgerEntry::blank("x")
         }
     }
 

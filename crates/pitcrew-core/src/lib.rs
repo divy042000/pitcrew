@@ -4,6 +4,7 @@
 
 pub mod backlog;
 pub mod breaker;
+pub mod calibrate;
 pub mod card;
 pub mod config;
 pub mod event;

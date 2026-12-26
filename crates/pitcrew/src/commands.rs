@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use pitcrew_brain::instructions::replace_block;
+use pitcrew_core::calibrate::Overhead;
 use pitcrew_core::config::BUILT_IN_CLIS;
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::trust::trust;
@@ -31,7 +32,7 @@ use crate::mcp::{HubServer, WorkerServer};
 pub const CONFIG_FILE: &str = "pitcrew.toml";
 
 /// Lines `init` makes sure `.gitignore` holds.
-const IGNORED: [&str; 7] = [
+const IGNORED: [&str; 8] = [
     ".pitcrew/worktrees/",
     ".pitcrew/logs/",
     ".pitcrew/results/",
@@ -39,6 +40,7 @@ const IGNORED: [&str; 7] = [
     ".pitcrew/charter.approved",
     ".pitcrew/pitcrew.db*",
     ".pitcrew/dashboard.json",
+    ".pitcrew/calibration.json",
 ];
 
 /// The repository containing `dir` and its configuration.
@@ -278,6 +280,9 @@ pub fn fake_worker(
 pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
     let mut problems = 0_u32;
     let config = doctor_config(dir, out, &mut problems)?;
+    let measured = Repo::discover(dir)
+        .map(|repo| crate::calibrate_cmd::load(repo.root()))
+        .unwrap_or_default();
     if config.verify.allow.is_empty() {
         writeln!(
             out,
@@ -325,6 +330,12 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
             _ => "sign-in not checked",
         };
         writeln!(out, "ok    {cli} ({role}): {version}, {sign_in}")?;
+        if stale_overhead(&measured, cli, probe.version.as_deref()) {
+            writeln!(
+                out,
+                "warn  {cli}: its startup cost was measured on another version; run `pitcrew calibrate overhead --cli {cli}`"
+            )?;
+        }
         if !is_hub && !RUNNERS_AVAILABLE.contains(&cli) {
             writeln!(
                 out,
@@ -362,6 +373,12 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
         bail!("{problems} problem(s) found");
     }
     Ok(())
+}
+
+/// Whether a startup cost was measured for `cli`, but not on this version.
+fn stale_overhead(measured: &[Overhead], cli: &str, version: Option<&str>) -> bool {
+    let mut own = measured.iter().filter(|o| o.cli == cli).peekable();
+    own.peek().is_some() && own.all(|o| o.version.as_deref() != version)
 }
 
 /// Lists jobs.

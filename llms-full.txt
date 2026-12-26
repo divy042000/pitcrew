@@ -1022,6 +1022,22 @@ binary with your own subscription, but its usage limits assume ordinary, individ
 unattended runs may not count as that; read the terms before you lean on it. API keys in your
 environment are not passed to the worker.
 
+## Calibration: measure what your models cost
+
+```console
+$ pitcrew calibrate overhead   # runs an empty task on each worker; uses a little allowance
+$ pitcrew calibrate show       # startup costs and fitted weights
+$ pitcrew calibrate export     # the numbers as JSON, without repository data or prompts
+```
+
+pitcrew reads each CLI's usage meter before and after a job (`agy usage`; the reading Claude Code
+sends during a run) and fits a weight per model by least squares. Cached input counts 0.1 and
+output 5 against a new input token. A weight from few or scattered samples is marked **low
+confidence**; believe nothing from a handful of jobs. Codex reports no meter in `exec` mode, so its
+limits are only estimated from limit hits. Claude Code's meter moves in steps of 1%.
+
+Nothing is sent anywhere. `export` prints to your terminal and you decide what to do with it.
+
 ---
 <!-- docs/src/mcp-tools.md -->
 

@@ -235,6 +235,7 @@ fn seed_merged(dir: &Path) -> Vec<pitcrew_core::Job> {
                     kind: Some(pitcrew_core::CardKind::Tests),
                     role: None,
                     purpose: pitcrew_core::Purpose::Build,
+                    ..pitcrew_core::LedgerEntry::blank("x")
                 })
                 .unwrap();
             job

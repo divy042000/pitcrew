@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `pitcrew calibrate overhead|show|export`: startup cost per worker and per-model weights fitted from your own usage meter readings.
+
 - Built-in Codex and Claude Code workers. Claude Code stays off unless you turn it on; Codex has not yet been checked against a signed-in run.
 
 - `pitcrew doctor` skips a CLI that nothing uses; `pitcrew init` writes the path of an Antigravity that is not on PATH; the MCP server names itself pitcrew and gives the hub instructions.

@@ -175,6 +175,7 @@ fn past(card: &str, role: &str, attempt: u32, at: u64) -> pitcrew_core::LedgerEn
         kind: Some(pitcrew_core::CardKind::Feature),
         role: Some(role.into()),
         purpose: pitcrew_core::Purpose::Build,
+        ..pitcrew_core::LedgerEntry::blank("x")
     }
 }
 
@@ -220,6 +221,7 @@ fn record(cli: &str, model: &str, passed: bool, n: usize) -> pitcrew_core::Ledge
         kind: None,
         role: Some("lead".into()),
         purpose: pitcrew_core::Purpose::Build,
+        ..pitcrew_core::LedgerEntry::blank("x")
     }
 }
 
