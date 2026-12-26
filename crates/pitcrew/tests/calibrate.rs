@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use pitcrew::calibrate_cmd::{export, measure, show};
+use pitcrew::experiment_cmd;
 use pitcrew_core::Event;
+use pitcrew_core::experiment::{Experiment, Metric};
 use pitcrew_runners::FakeRunner;
 
 #[tokio::test]
@@ -60,4 +62,31 @@ async fn a_second_card_of_an_epic_continues_the_first_ones_session_only_when_ask
         let seen = requests.lock().unwrap();
         assert_eq!(seen[1].resume.as_deref(), warm.then_some("s-1"));
     }
+}
+
+#[tokio::test]
+async fn an_experiment_labels_cards_and_is_fixed_once_it_has_one() {
+    let (dir, jobs) = common::project("", vec![common::writer("codex")]);
+    let experiment = Experiment {
+        hypothesis: "bundles save tokens".into(),
+        metric: Metric::Tokens,
+        min_effect: 0.1,
+        control_share: 0.5,
+        max_pairs: 50,
+    };
+    let mut out = Vec::new();
+    experiment_cmd::new(dir.path(), "bundles", &experiment, &mut out).unwrap();
+    jobs.create_card(&common::card("C-1", "git cat-file -e HEAD:out.txt"))
+        .unwrap();
+    let job = jobs.delegate("C-1", "codex", None).unwrap();
+    assert!(job.arm.unwrap().starts_with("bundles:"));
+    jobs.wait(job.id, Duration::from_secs(60)).await.unwrap();
+
+    let file = dir.path().join(".pitcrew/experiments/bundles.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("0.1", "0.4")).unwrap();
+    let mut out = Vec::new();
+    experiment_cmd::status(dir.path(), &mut out).unwrap();
+    let said = String::from_utf8(out).unwrap();
+    assert!(said.contains("it is ignored"), "{said}");
 }

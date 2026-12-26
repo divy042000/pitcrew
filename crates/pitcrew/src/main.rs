@@ -9,7 +9,9 @@ use pitcrew::bench;
 use pitcrew::calibrate_cmd;
 use pitcrew::commands;
 use pitcrew::dashboard::Dashboard;
+use pitcrew::experiment_cmd;
 use pitcrew::preset_cmd;
+use pitcrew_core::experiment::{Experiment, Metric};
 use pitcrew_core::{Config, TaskCard};
 
 #[derive(Parser)]
@@ -41,6 +43,11 @@ enum Command {
     Bench {
         #[command(subcommand)]
         action: BenchAction,
+    },
+    /// Test a hypothesis on real work, against a small control group.
+    Experiment {
+        #[command(subcommand)]
+        action: ExperimentAction,
     },
     /// Measure what a worker costs to start and what each model uses.
     Calibrate {
@@ -205,6 +212,32 @@ enum BenchAction {
 }
 
 #[derive(Subcommand)]
+enum ExperimentAction {
+    /// Write a hypothesis down before there is any data for it.
+    New {
+        /// A short name.
+        id: String,
+        /// What you expect to happen.
+        #[arg(long)]
+        hypothesis: String,
+        /// Compare `tokens` per card, or whether cards `passed`.
+        #[arg(long, default_value = "tokens", value_parser = ["tokens", "passed"])]
+        metric: String,
+        /// The smallest difference worth knowing about.
+        #[arg(long, default_value_t = 0.1)]
+        min_effect: f64,
+        /// The share of eligible cards done without the context bundle.
+        #[arg(long, default_value_t = 0.1)]
+        control_share: f64,
+        /// Give up after this many matched pairs.
+        #[arg(long, default_value_t = 200)]
+        max_pairs: usize,
+    },
+    /// Where each experiment stands.
+    Status,
+}
+
+#[derive(Subcommand)]
 enum CalibrateAction {
     /// Run an empty task on each worker and record what it costs. Uses a little allowance.
     Overhead {
@@ -343,6 +376,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Pause => commands::set_paused(&dir, true, &mut out)?,
         Command::Resume => commands::set_paused(&dir, false, &mut out)?,
         Command::Bench { action } => bench_run(&dir, action, &mut out).await?,
+        Command::Experiment { action } => experiment(&dir, action, &mut out)?,
         Command::Calibrate { action } => calibrate(&dir, action, &mut out).await?,
         Command::Inbox => commands::inbox(&dir, &mut out)?,
         Command::Apply { job } => commands::apply(&dir, &job, &mut out).await?,
@@ -435,4 +469,36 @@ async fn bench_run(
     } = action;
     let options = bench::Options { model, runs, arms };
     bench::command(dir, tasks.as_deref(), &clis, &only, &options, out).await
+}
+
+fn experiment(
+    dir: &std::path::Path,
+    action: ExperimentAction,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    match action {
+        ExperimentAction::New {
+            id,
+            hypothesis,
+            metric,
+            min_effect,
+            control_share,
+            max_pairs,
+        } => {
+            let metric = if metric == "passed" {
+                Metric::Passed
+            } else {
+                Metric::Tokens
+            };
+            let experiment = Experiment {
+                hypothesis,
+                metric,
+                min_effect,
+                control_share,
+                max_pairs,
+            };
+            experiment_cmd::new(dir, &id, &experiment, out)
+        }
+        ExperimentAction::Status => experiment_cmd::status(dir, out),
+    }
 }

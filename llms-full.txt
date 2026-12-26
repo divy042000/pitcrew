@@ -1059,6 +1059,21 @@ With `bundle`, files that merged cards needed beyond the ones they named are sug
 cards in the same folders, and fade if unused. pitcrew also records how much each worker read
 outside what it was given (for Claude Code and Antigravity; Codex reads through shell commands).
 
+## Experiments: test a claim on your own work
+
+```console
+$ pitcrew experiment new bundles --hypothesis "the context bundle saves tokens"
+$ pitcrew experiment status
+```
+
+Turn on `[brain] bundle`, then work as usual. A small share of low and medium risk cards (10% by
+default, never background work) is done without the bundle and without a warm session, and merged
+through the same checks. Cards are compared in pairs of the same worker, kind, difficulty and size,
+with a sequential test, so looking often doesn't make a false result more likely. The file in
+`.pitcrew/experiments/` is fixed once the first card is assigned; change it and it is ignored.
+
+Expect to need dozens of control cards, which at a 10% share means hundreds of cards.
+
 ---
 <!-- docs/src/mcp-tools.md -->
 

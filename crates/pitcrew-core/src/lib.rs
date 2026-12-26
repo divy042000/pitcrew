@@ -8,6 +8,7 @@ pub mod calibrate;
 pub mod card;
 pub mod config;
 pub mod event;
+pub mod experiment;
 pub mod job;
 pub mod ledger;
 pub mod org;

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use pitcrew_brain::{BoardEntry, write_board, write_summary};
 use pitcrew_core::backlog::{Facts, backlog_may_start};
 use pitcrew_core::calibrate::prefer_warm;
+use pitcrew_core::experiment::{Verdict, decide, in_control, label, pairs};
 use pitcrew_core::ledger::{escalation_rate, expected_tokens, staff_record};
 use pitcrew_core::org::{RoleKind, available_staff, entry_levels};
 use pitcrew_core::quota::{Window, weigh};
@@ -237,6 +238,10 @@ struct Session {
     cards: u32,
     tokens: u64,
 }
+
+/// How every build prompt ends.
+const NO_COMMIT: &str =
+    "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n";
 
 /// Told to a worker whose session began in another card's folder.
 const NEW_FOLDER: &str = "The earlier task in this session is finished. You are now in a new \
@@ -882,6 +887,9 @@ impl JobManager {
         job.feedback = feedback;
         job.purpose = purpose;
         job.role = role;
+        if purpose == Purpose::Build {
+            job.arm = self.arm_for(&card);
+        }
         job.delegated_by = self.hub_client();
         self.store.insert(&job)?;
         self.note(&job, "status", json!({"status": job.status, "cli": cli}))?;
@@ -1632,7 +1640,8 @@ impl JobManager {
             && job.attempt == 1
             && job.pauses == 0
             && job.session_id.is_none();
-        (self.config.brain.warm_sessions && fresh)
+        let control = job.arm.as_deref().is_some_and(|a| a.contains(":control:"));
+        (self.config.brain.warm_sessions && fresh && !control)
             .then(|| card.epic.clone())
             .flatten()
             .map(|epic| (job.cli.clone(), job.model.clone(), job.role.clone(), epic))
@@ -1661,6 +1670,26 @@ impl JobManager {
         }
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.insert(key, session);
+    }
+
+    /// Which group of the running experiment the card falls in, if it is one
+    /// that may be experimented on: low or medium risk and not background work.
+    /// Only the first experiment still collecting takes cards.
+    fn arm_for(&self, card: &TaskCard) -> Option<String> {
+        if card.risk == Risk::High || card.backlog_goal.is_some() {
+            return None;
+        }
+        let root = self.repo.root();
+        let entries = self.store.ledger().ok()?;
+        let open = crate::experiment_cmd::all(root).into_iter().find(|e| {
+            !e.edited
+                && decide(&pairs(&entries, &e.id, e.experiment.metric), &e.experiment)
+                    == Verdict::Collecting
+        })?;
+        // Without the lock the file could be rewritten to suit the results.
+        crate::experiment_cmd::lock(root, &open.id).ok()?;
+        let control = in_control(&open.id, &card.id, open.experiment.control_share);
+        Some(label(&open.id, control, card.files_in_scope.len()))
     }
 
     /// Files read that the card didn't name or suggest, per file it did. `None`
@@ -2207,18 +2236,13 @@ impl JobManager {
         Ok(results)
     }
 
-    /// The instructions every worker gets, built the same way for all of them.
-    fn prompt(&self, card: &TaskCard) -> String {
-        self.brief(card)
-            + "\nDo not commit; pitcrew commits your changes. End with a summary of at most 10 lines.\n"
-    }
-
     /// The first prompt of a build job: the card, and why an earlier attempt failed.
     fn build_prompt(&self, job: &Job, card: &TaskCard) -> String {
         let mut prompt = if job.purpose == Purpose::Tests {
             self.tests_prompt(card)
         } else {
-            self.prompt(card)
+            let bundled = !job.arm.as_deref().is_some_and(|a| a.contains(":control:"));
+            self.brief_with(card, bundled) + NO_COMMIT
         };
         if let Some(feedback) = &job.feedback {
             let _ = write!(
@@ -2261,6 +2285,11 @@ impl JobManager {
 
     /// The task itself: goal, checks, scope, interfaces and background.
     fn brief(&self, card: &TaskCard) -> String {
+        self.brief_with(card, true)
+    }
+
+    /// `brief`, with or without the context bundle.
+    fn brief_with(&self, card: &TaskCard, bundled: bool) -> String {
         let list = |items: &[String]| {
             items.iter().fold(String::new(), |mut out, item| {
                 // Writing to a String can't fail.
@@ -2298,7 +2327,7 @@ impl JobManager {
             .map(|c| format!("{} {}: {}", c.kind, c.name, c.shape))
             .collect();
         section("Keep these interfaces exactly:", &contracts);
-        if let Some(context) = self.bundle(card) {
+        if let Some(context) = bundled.then(|| self.bundle(card)).flatten() {
             p.push_str(&context);
             return p;
         }

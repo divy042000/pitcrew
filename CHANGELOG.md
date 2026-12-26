@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `pitcrew experiment new|status`: pre-registered experiments with a live control group and a sequential test.
+
 - `pitcrew bench run`: ten tasks with hidden tests, run per worker with and without the context bundle.
 
 - Warm sessions (`[brain] warm_sessions`, off by default), bundles that learn which files cards need, and an exploration ratio per attempt.
