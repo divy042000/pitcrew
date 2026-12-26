@@ -824,14 +824,14 @@ enabled = true
 driver = "agy"            # run it with pitcrew's Antigravity support
 path = "/path/to/agy"    # only if agy isn't on PATH
 max_parallel = 2
-env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-work" }
+env = { HOME = "/home/me/agy-work" }        # USERPROFILE on Windows
 
 [runners.agy-home]
 enabled = true
 driver = "agy"
 path = "/path/to/agy"
 max_parallel = 2
-env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-home" }
+env = { HOME = "/home/me/agy-home" }
 
 [org.sde]
 kind = "engineer"
@@ -843,9 +843,18 @@ reports_to = "lead"
   lives. Names that look like secrets (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`,
   `AUTH`) and `PATH` are refused. pitcrew never reads or copies a login; you sign
   in to each account with the CLI itself, in its own profile folder.
-- Which variable makes `agy` use another sign-in folder isn't documented in `agy --help`, so
-  pitcrew does not guess it. Until you know it, two runners would share one login, and `pitcrew
-  doctor` warns when two are identical. Sign each account in with `agy login` yourself.
+- `agy` keeps its sign-in under your home folder, so a second account needs another one: set
+  `USERPROFILE` on Windows, `HOME` elsewhere (seen with agy 1.6.1: an empty folder reports "not
+  signed in" while your own stays signed in). Sign it in once yourself. In PowerShell:
+
+  ```powershell
+  $env:USERPROFILE = "C:\agy-work"; agy login
+  ```
+
+  Close that terminal afterwards, then run `agy login --status` in a new one to confirm your first
+  account is unchanged. A moved home folder also moves what your tools read from it, such as git's
+  settings, so set what your checks need in the same `env` (for Rust, `CARGO_HOME` and
+  `RUSTUP_HOME`).
 - A card goes to the first account in the staff list that has room in its window.
   Accounts are chosen **when a job starts**. A job that hits a limit pauses and
   resumes on **the same account**; it is never moved to another one.
@@ -876,7 +885,7 @@ path = "/path/to/agy"
 enabled = true
 driver = "agy"
 path = "/path/to/agy"
-env = { SOME_PROFILE_VARIABLE = "/home/me/.agy-home" }
+env = { HOME = "/home/me/agy-home" }
 
 [org.cto]
 kind = "principal"

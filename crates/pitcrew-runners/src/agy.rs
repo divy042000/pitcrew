@@ -476,6 +476,7 @@ impl Runner for AgyRunner {
             env: self.env.clone(),
         };
         let cwd = request.cwd.clone();
+        let env = self.env.clone();
         let (cancel, cancelled) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut stream = Stream::new(&cwd);
@@ -487,7 +488,7 @@ impl Runner for AgyRunner {
             let limited = sent.iter().any(|e| matches!(e, Event::RateLimited { .. }));
             if limited {
                 // The stream doesn't say when the quota returns; agy usage does.
-                let resets = quota_reset(&program, &cwd).await;
+                let resets = quota_reset(&program, &cwd, env).await;
                 for event in &mut sent {
                     if let Event::RateLimited { resets_at_ms, .. } = event {
                         *resets_at_ms = resets;
@@ -515,8 +516,8 @@ impl Runner for AgyRunner {
 }
 
 /// When agy's quota comes back, from `agy usage`, if it says.
-async fn quota_reset(program: &Path, cwd: &Path) -> Option<u64> {
-    reset_from_usage(&usage_output(program, cwd, Vec::new()).await?)
+async fn quota_reset(program: &Path, cwd: &Path, env: Vec<(String, String)>) -> Option<u64> {
+    reset_from_usage(&usage_output(program, cwd, env).await?)
 }
 
 /// What `agy usage` prints.

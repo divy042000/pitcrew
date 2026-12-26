@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A documented way to run a second Antigravity account, and its quota reset time is now read with that account's settings.
+
 - `pitcrew dashboard --terminals`: the CLIs' own terminals on the dashboard, off by default.
 
 - `pitcrew experiment new|status`: pre-registered experiments with a live control group and a sequential test.
