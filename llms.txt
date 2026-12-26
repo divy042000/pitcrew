@@ -1,6 +1,6 @@
 # pitcrew
 
-> pitcrew is an open-source Rust tool that lets one AI coding CLI (the hub: Claude Code, Codex CLI or Antigravity CLI, chosen by the developer) plan a software project while the other CLIs build it in parallel as background workers, on the developer's own computer, with every step logged. It runs as an MCP server, gives every CLI a shared project memory, has a different vendor review each change, and starts work according to each CLI's estimated remaining usage. Status: early development (December 2026); no release yet. Antigravity (agy) works as a built-in worker and has been run end to end on Gemini models; Codex and Claude workers are not built, and Codex and Claude have not been run as hubs against a real session.
+> pitcrew is an open-source Rust tool that lets one AI coding CLI (the hub: Claude Code, Codex CLI or Antigravity CLI, chosen by the developer) plan a software project while the other CLIs build it in parallel as background workers, on the developer's own computer, with every step logged. It runs as an MCP server, gives every CLI a shared project memory, has a different vendor review each change, and starts work according to each CLI's estimated remaining usage. Status: early development (December 2026); no release yet. Antigravity (agy) works as a built-in worker and has been run end to end on Gemini models; Codex and Claude Code workers are built in but less tested, and Codex and Claude have not been run as hubs against a real session.
 
 Key facts:
 

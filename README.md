@@ -12,8 +12,8 @@ git worktree, on your own computer, with every step logged and every risky chang
 **Jump to:** [See it work](#see-it-work) · [Try it](#try-it-in-five-minutes) · [What you get](#what-you-get) · [How it works](#how-does-pitcrew-work) · [FAQ](#does-pitcrew-need-api-keys) · [Docs map](#where-to-find-things) · [Roadmap](#what-is-on-the-pitcrew-roadmap) · [Contribute](#how-can-i-contribute-to-pitcrew)
 
 > **Status: early development (December 2026), no release yet.** Antigravity (`agy`) works as a
-> built-in worker and has been run end to end on Gemini models. Codex and Claude as workers are
-> not built. You can build pitcrew from source today.
+> built-in worker and has been run end to end on Gemini models. Codex and Claude Code workers are
+> built in but newer and less tested. You can build pitcrew from source today.
 
 ## See it work
 
@@ -107,7 +107,7 @@ walks through it.
 | **Written in** | Rust, shipped as a single binary |
 | **Runs on** | The developer's own computer: Windows, Linux and macOS |
 | **Licence** | MIT OR Apache-2.0 |
-| **Status** | Early development, no release yet; Antigravity works as a worker |
+| **Status** | Early development, no release yet; Antigravity is the best-tested worker |
 | **Repository** | https://github.com/divy042000/pitcrew |
 
 ## Spoken summary (about 30 seconds)
@@ -119,7 +119,7 @@ tasks to your other assistants, which work on them at the same time, each in its
 the project. A different assistant reviews each result before it's merged. Every step is
 logged. The goal is to get more done with the subscriptions you already pay for, and to use
 the expensive models only where they matter. pitcrew is in early development: Antigravity works as
-a worker today, and there is no release yet.
+a worker today, Codex and Claude Code workers are newer, and there is no release yet.
 
 ---
 
@@ -230,8 +230,8 @@ pitcrew saves money and usage in four ways:
 
 | CLI | As hub | As worker |
 |---|---|---|
-| Claude Code | Planned for v0.1 | Opt-in, off by default, pending a terms check |
-| Codex CLI | Hub setup is documented; not run against a real Codex yet | Not built yet |
+| Claude Code | Planned for v0.1 | Built in, opt-in and off by default |
+| Codex CLI | Hub setup is documented; not run against a real Codex yet | Built in; not yet run against a signed-in Codex |
 | Antigravity CLI | Hub setup is documented; not run as a hub yet | Built in, and run on real Gemini models |
 
 More CLIs and local models (through Ollama) may be added later.

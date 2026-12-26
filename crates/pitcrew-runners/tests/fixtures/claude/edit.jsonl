@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","cwd":"C:\\work","session_id":"555eb2b9-708e-4abb-8d5a-3fc528701e5d","model":"claude-haiku-5-5","permissionMode":"acceptEdits","mcp_servers":[]}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"C:\\work\\hello.txt","content":"hello\n"}}]},"session_id":"555eb2b9-708e-4abb-8d5a-3fc528701e5d"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798276200,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.01,"resetsAt":1798276200,"status":"allowed"},"seven_day":{"utilization":0.1,"resetsAt":1798513200,"status":"allowed"}}}}
+{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"File created successfully"}]}}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"done"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":3100,"total_cost_usd":0.00209776,"usage":{"input_tokens":4,"cache_creation_input_tokens":8237,"cache_read_input_tokens":38846,"output_tokens":123},"permission_denials":[]}

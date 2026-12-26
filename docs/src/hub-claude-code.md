@@ -34,4 +34,4 @@ claude --plugin-dir /path/to/pitcrew/integrations/claude-code
 The `examples/todo-api` folder in the pitcrew repository is a small project for trying this.
 
 > Workers can be any CLI wrapped as described in [Adding a CLI](adding-a-cli.md). Built-in
-> Codex and Antigravity workers are not available yet.
+> Codex and Antigravity are built-in workers too; see [Configuration](configuration.md).

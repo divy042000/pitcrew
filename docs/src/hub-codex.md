@@ -43,5 +43,5 @@ Keep it below the time Codex allows one tool call to take.
 4. Ask it to read each finished change with `job_diff` and merge the correct ones with `job_apply`.
    A high-risk change is never merged by the hub; run `pitcrew apply <job>` yourself.
 
-> Workers can be any CLI wrapped as described in [Adding a CLI](adding-a-cli.md). The built-in
-> Codex worker isn't available yet.
+> Workers can be any CLI wrapped as described in [Adding a CLI](adding-a-cli.md). The
+> built-in workers are described in [Configuration](configuration.md).

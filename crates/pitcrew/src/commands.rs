@@ -16,7 +16,7 @@ use pitcrew_core::trust::trust;
 use pitcrew_core::{Autonomy, CardKind, Config, JobStatus, LoadedConfig};
 use pitcrew_git::Repo;
 use pitcrew_runners::probe::probe_cli;
-use pitcrew_runners::{AgyRunner, ExternalRunner, Runner, SignedIn};
+use pitcrew_runners::{AgyRunner, ClaudeRunner, CodexRunner, ExternalRunner, Runner, SignedIn};
 use pitcrew_store::{JobFilter, LogFilter, Record, RunLog, Store, now_ms};
 use rmcp::ServiceExt as _;
 use ulid::Ulid;
@@ -192,12 +192,11 @@ pub fn init(dir: &Path, hub: Option<&str>, background: bool, out: &mut impl Writ
     Ok(())
 }
 
-/// Workers this build can actually run. Real runners arrive with later releases.
-const RUNNERS_AVAILABLE: [&str; 1] = ["agy"];
+/// Workers with a built-in runner.
+const RUNNERS_AVAILABLE: [&str; 3] = ["claude", "codex", "agy"];
 
-/// Workers this build can run: Antigravity (`agy`) when it is turned on, and
-/// external runners that have a `command`
-/// and are turned on. Codex and Claude Code join them once their runners exist.
+/// Workers this build can run: the built-in CLIs that are turned on, and
+/// external runners that have a `command` and are turned on. Claude Code is off unless `runners.claude.enabled` is set.
 #[must_use]
 pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
     let settings = config.runner("agy");
@@ -222,7 +221,21 @@ pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
             Some(Arc::new(runner) as Arc<dyn Runner>)
         })
         .collect::<Vec<_>>();
-    agy.into_iter().chain(others).collect()
+    let codex = config.runner("codex");
+    let codex = (codex.enabled == Some(true)).then(|| {
+        let runner = CodexRunner::new("codex", codex.path.clone()).with_env(codex.env.clone());
+        Arc::new(runner) as Arc<dyn Runner>
+    });
+    let claude = config.runner("claude");
+    let claude = (claude.enabled == Some(true)).then(|| {
+        let runner = ClaudeRunner::new("claude", claude.path.clone()).with_env(claude.env.clone());
+        Arc::new(runner) as Arc<dyn Runner>
+    });
+    agy.into_iter()
+        .chain(codex)
+        .chain(claude)
+        .chain(others)
+        .collect()
 }
 
 /// A stand-in worker for tests: speaks the line protocol and, with `write`,

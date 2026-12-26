@@ -122,6 +122,11 @@ pub enum Event {
         /// Path relative to the worktree.
         path: String,
     },
+    /// How much of the CLI's current usage window is used, from 0 to 1.
+    Meter {
+        /// The share used.
+        used: f64,
+    },
     /// Resources used so far. The last one wins.
     Usage(Usage),
     /// The CLI hit a usage limit.

@@ -452,3 +452,29 @@ fails the job and shows the list. Run `pitcrew doctor` to check the sign-in; to 
 command line is passed as a file. `agy`'s output format was recorded from version 1.6.1;
 lines pitcrew doesn't know are kept as raw events, and a run that ends without a result
 is reported as a failure.
+
+## Codex as a worker
+
+Codex is on by default. Sign in yourself with `codex login`, then check with `pitcrew doctor`.
+pitcrew runs `codex exec --json` with the `workspace-write` sandbox (`read-only` for reviews), and
+sends the task on standard input. It never runs Codex with full access.
+
+> The output format follows Codex 0.178.0's published event types. It has **not** yet been checked
+> against a signed-in run, so treat the first cards as a test. Turn it off with
+> `[runners.codex] enabled = false`.
+
+## Claude Code as a worker (off by default)
+
+```toml
+[runners.claude]
+enabled = true
+```
+
+pitcrew runs your own installed `claude -p`, signed in by you. A worker may edit files and run
+the card's check commands, and nothing else. Your personal settings, hooks and MCP servers are not
+loaded; the project's `.claude/settings.json` is.
+
+Anthropic [allows](https://code.claude.com/docs/en/legal-and-compliance) running the unmodified
+binary with your own subscription, but its usage limits assume ordinary, individual use. Many
+unattended runs may not count as that; read the terms before you lean on it. API keys in your
+environment are not passed to the worker.

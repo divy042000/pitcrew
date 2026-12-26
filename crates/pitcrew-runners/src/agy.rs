@@ -276,7 +276,7 @@ fn usage(usage: &Value, seconds: &Value) -> Usage {
 }
 
 /// `path` relative to `cwd` with forward slashes, if it is inside it.
-fn relative(cwd: &Path, path: &str) -> Option<String> {
+pub(crate) fn relative(cwd: &Path, path: &str) -> Option<String> {
     let flat = |s: &str| s.replace('\\', "/");
     let (cwd, path) = (flat(&cwd.to_string_lossy()), flat(path));
     let root = cwd.trim_end_matches('/');
@@ -299,6 +299,7 @@ pub fn classify(message: &str) -> ErrorCode {
         "login",
         "unauthenticated",
         "not authenticated",
+        "not logged in",
     ]) {
         ErrorCode::AuthRequired
     } else if has(&["weekly"]) && has(&["limit", "quota", "exhaust"]) {

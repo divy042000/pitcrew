@@ -1,7 +1,7 @@
 # Install
 
-> **Status:** there is no release yet. Antigravity works as a worker; Codex and Claude workers are
-> not built. Building from source is only useful if you want to try it or help develop it.
+> **Status:** there is no release yet. Antigravity, Codex and Claude Code workers are built in;
+> Codex has not been run signed in. Building from source is for trying it or helping develop it.
 
 You need git and a Rust toolchain.
 
