@@ -177,7 +177,8 @@ async fn hidden_tests(task: &Task, worktree: &Path, allow: &[String]) -> Result<
 /// that would change the result.
 fn settings(base: &Config, task: &Task, arm: &str) -> Config {
     let mut config = Config {
-        hub: base.hub.clone(),
+        // Nobody is the hub in a benchmark, so every CLI may be measured.
+        hub: "pitcrew".into(),
         runners: base.runners.clone(),
         ..Config::default()
     };
@@ -367,7 +368,11 @@ pub async fn command(
     }
     let repo = Repo::discover(dir)?;
     let root = repo.root();
-    let config = commands::open(root).map_or_else(|_| Config::default(), |(_, l)| l.config);
+    let config = if root.join("pitcrew.toml").exists() {
+        commands::open(root)?.1.config
+    } else {
+        Config::default()
+    };
     let mut all = tasks(&tasks_dir.map_or_else(|| root.join("bench/tasks"), Path::to_path_buf))?;
     if !only.is_empty() {
         all.retain(|t| only.contains(&t.name));

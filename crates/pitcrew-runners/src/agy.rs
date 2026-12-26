@@ -69,20 +69,12 @@ impl AgyRunner {
 
 /// The command-line arguments for one run, and the folder to let agy read when
 /// the prompt had to go in a file.
-pub fn arguments(
-    request: &RunRequest,
-    prompt_file: Option<&Path>,
-) -> Result<Vec<OsString>, RunError> {
+#[must_use]
+pub fn arguments(request: &RunRequest, prompt_file: Option<&Path>) -> Vec<OsString> {
     let mode = match request.permission {
-        Permission::ReadOnly => "plan",
-        Permission::Edit => "accept-edits",
-        Permission::Full => {
-            return Err(RunError {
-                code: ErrorCode::CliError,
-                message: "pitcrew doesn't run agy with full permission; use read_only or edit"
-                    .into(),
-            });
-        }
+        Permission::ReadOnly => Some("plan"),
+        Permission::Edit => Some("accept-edits"),
+        Permission::Full => None,
     };
     let mut args: Vec<OsString> = Vec::new();
     let prompt = match prompt_file {
@@ -99,26 +91,37 @@ pub fn arguments(
     };
     // Headless agy ends its whole turn, with no result, the first time it tries a command
     // it was not allowed. Found when a worker listed a folder with a shell command.
-    let prompt = if request.commands.is_empty() {
-        prompt
-    } else {
+    let limited = mode.is_some() && !request.commands.is_empty();
+    let prompt = if mode.is_some() {
+        let which = if limited {
+            format!(
+                "only these can run: {}. Any other command",
+                request.commands.join("; ")
+            )
+        } else {
+            "none can run. Trying one".to_string()
+        };
         format!(
-            "{prompt}\n\nShell commands: only these can run: {}. Any other command ends your \
-             turn with no result, so explore with list_dir, find_by_name, grep_search and read_file instead.",
-            request.commands.join("; ")
+            "{prompt}\n\nShell commands: {which} ends your turn with no result, so explore with \
+             list_dir, find_by_name, grep_search and read_file instead."
         )
+    } else {
+        prompt
     };
     // Attached with `=`, so a prompt that starts with a dash is still a prompt.
     args.push(format!("-p={prompt}").into());
     if let Some(model) = &request.model {
         args.extend(["--model".into(), model.into()]);
     }
-    args.extend(["--mode".into(), mode.into()]);
+    match mode {
+        Some(mode) => args.extend(["--mode".into(), mode.into()]),
+        None => args.push("--dangerously-skip-permissions".into()),
+    }
     args.extend(["--output-format".into(), "stream-json".into()]);
     if let Some(id) = &request.resume {
         args.extend(["--conversation".into(), id.into()]);
     }
-    if !request.commands.is_empty() {
+    if limited {
         // Headless agy can't ask, so it refuses every command it isn't told it may run.
         // Only these exact commands are allowed, for this session, and nothing is saved.
         let allow: Vec<String> = request
@@ -129,7 +132,7 @@ pub fn arguments(
         let settings = serde_json::json!({"permissions": {"allow": allow}});
         args.extend(["--settings".into(), settings.to_string().into()]);
     }
-    Ok(args)
+    args
 }
 
 /// What the stream says, as events.
@@ -376,6 +379,10 @@ impl Runner for AgyRunner {
         &self.name
     }
 
+    fn counts_whole_session(&self) -> bool {
+        true
+    }
+
     async fn probe(&self) -> Probe {
         let here = std::env::current_dir().unwrap_or_default();
         let Some(program) = self.program(&here) else {
@@ -465,7 +472,7 @@ impl Runner for AgyRunner {
         } else {
             None
         };
-        let args = arguments(&request, prompt_file.as_deref())?;
+        let args = arguments(&request, prompt_file.as_deref());
         let spec = Spec {
             program: program.clone(),
             args,
@@ -735,7 +742,6 @@ mod tests {
         let mut req = request(Permission::Edit);
         req.commands = vec!["npm test".into(), "cargo test -p x".into()];
         let args: Vec<String> = arguments(&req, None)
-            .unwrap()
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
@@ -746,7 +752,7 @@ mod tests {
             serde_json::json!(["command(npm test)", "command(cargo test -p x)"])
         );
         // Nothing to allow, nothing passed.
-        let plain = arguments(&request(Permission::Edit), None).unwrap();
+        let plain = arguments(&request(Permission::Edit), None);
         assert!(!plain.iter().any(|a| a == "--settings"));
     }
 
@@ -754,12 +760,12 @@ mod tests {
     fn the_worker_is_told_which_commands_can_run_so_it_does_not_end_its_turn() {
         let mut req = request(Permission::Edit);
         req.commands = vec!["npm test".into()];
-        let args = arguments(&req, None).unwrap();
+        let args = arguments(&req, None);
         let prompt = args[0].to_string_lossy().into_owned();
         assert!(prompt.contains("only these can run: npm test"), "{prompt}");
         assert!(prompt.contains("list_dir"), "{prompt}");
-        let plain = arguments(&request(Permission::Edit), None).unwrap();
-        assert!(!plain[0].to_string_lossy().contains("Shell commands"));
+        let plain = arguments(&request(Permission::Edit), None);
+        assert!(plain[0].to_string_lossy().contains("none can run"));
     }
 
     fn request(permission: Permission) -> RunRequest {
@@ -777,14 +783,13 @@ mod tests {
     #[test]
     fn the_arguments_match_what_agy_accepts() {
         let args: Vec<String> = arguments(&request(Permission::Edit), None)
-            .unwrap()
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
+        assert!(args[0].starts_with("-p=- do it"), "{}", args[0]);
         assert_eq!(
-            args,
+            args[1..],
             [
-                "-p=- do it",
                 "--model",
                 "gemini-4-hydrogen-low",
                 "--mode",
@@ -795,10 +800,14 @@ mod tests {
                 "abc"
             ]
         );
-        let plan = arguments(&request(Permission::ReadOnly), None).unwrap();
+        let plan = arguments(&request(Permission::ReadOnly), None);
         assert!(plan.iter().any(|a| a == "plan"));
-        assert!(arguments(&request(Permission::Full), None).is_err());
-        let long = arguments(&request(Permission::Edit), Some(Path::new("/t/task.md"))).unwrap();
+        let mut open = request(Permission::Full);
+        open.commands = vec!["npm test".into()];
+        let full = arguments(&open, None);
+        assert!(full.iter().any(|a| a == "--dangerously-skip-permissions"));
+        assert!(!full.iter().any(|a| a == "--mode" || a == "--settings"));
+        let long = arguments(&request(Permission::Edit), Some(Path::new("/t/task.md")));
         assert!(long.iter().any(|a| a == "--add-dir"));
         assert!(long[2].to_string_lossy().contains("/t/task.md"));
     }

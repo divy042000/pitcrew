@@ -15,6 +15,16 @@ git worktree, on your own computer, with every step logged and every risky chang
 > built-in worker and has been run end to end on Gemini models. Codex and Claude Code workers are
 > built in but newer and less tested. You can build pitcrew from source today.
 
+## One goal, all your CLIs
+
+```console
+$ pitcrew run "add a /health endpoint with tests"
+```
+
+One CLI splits the goal into cards, all your signed-in CLIs build them in parallel, another vendor
+reviews each change, and it is merged. If one CLI is signed out, at its limit or failing, its card
+goes to another. See [Configuration](docs/src/configuration.md#pitcrew-run-one-goal-all-your-clis).
+
 ## See it work
 
 A real run: a hub hands one small card to Antigravity (Gemini Hydrogen) over MCP.

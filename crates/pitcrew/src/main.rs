@@ -10,6 +10,7 @@ use pitcrew::calibrate_cmd;
 use pitcrew::commands;
 use pitcrew::dashboard::Dashboard;
 use pitcrew::experiment_cmd;
+use pitcrew::harness;
 use pitcrew::preset_cmd;
 use pitcrew_core::experiment::{Experiment, Metric};
 use pitcrew_core::{Config, TaskCard};
@@ -23,6 +24,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Do a goal with all your CLIs: one plans, they build in parallel, another
+    /// reviews, and the result is merged.
+    Run(RunArgs),
     /// Set up pitcrew in this repository.
     Init {
         /// The CLI you will talk to.
@@ -190,6 +194,36 @@ enum Command {
     },
 }
 
+// Each is a switch of its own.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(clap::Args)]
+struct RunArgs {
+    /// What you want done.
+    #[arg(required = true)]
+    goal: Vec<String>,
+    /// The CLI that plans (your hub if left out).
+    #[arg(long, value_name = "CLI")]
+    plan_with: Option<String>,
+    /// Only these CLIs, separated by commas (all that are signed in if left out).
+    #[arg(long, value_delimiter = ',', value_name = "CLI")]
+    with: Vec<String>,
+    /// A model for one CLI, as `agy=model-id`. Can be repeated.
+    #[arg(long, value_name = "CLI=MODEL")]
+    model: Vec<String>,
+    /// Merge high-risk changes too, without asking.
+    #[arg(long, short)]
+    yes: bool,
+    /// Don't have another CLI review each change.
+    #[arg(long)]
+    no_review: bool,
+    /// Show the plan and stop.
+    #[arg(long)]
+    plan_only: bool,
+    /// Let the CLIs run anything, with no permission checks or sandbox.
+    #[arg(long)]
+    full: bool,
+}
+
 #[derive(Subcommand)]
 enum BenchAction {
     /// Run the tasks. Each run uses your allowance.
@@ -351,6 +385,7 @@ async fn main() -> anyhow::Result<()> {
             let background = background || commands::ask_background(&dir);
             commands::init(&dir, hub.as_deref(), background, &mut out)?;
         }
+        Command::Run(args) => run_goal(&dir, args, &mut out).await?,
         Command::Doctor => commands::doctor(&dir, &mut out).await?,
         Command::Status => commands::status(&dir, &mut out)?,
         Command::Stats => commands::stats(&dir, &mut out)?,
@@ -522,4 +557,28 @@ async fn dashboard(
     }
     dashboard.serve().await?;
     Ok(())
+}
+
+async fn run_goal(
+    dir: &std::path::Path,
+    args: RunArgs,
+    out: &mut impl std::io::Write,
+) -> anyhow::Result<()> {
+    let mut models = std::collections::BTreeMap::new();
+    for pair in &args.model {
+        let Some((cli, model)) = pair.split_once('=') else {
+            anyhow::bail!("--model takes CLI=MODEL, such as agy=gemini-4-hydrogen-low");
+        };
+        models.insert(cli.to_string(), model.to_string());
+    }
+    let options = harness::Options {
+        planner: args.plan_with,
+        with: args.with,
+        models,
+        yes: args.yes,
+        no_review: args.no_review,
+        plan_only: args.plan_only,
+        full: args.full,
+    };
+    harness::command(dir, &args.goal.join(" "), &options, out).await
 }

@@ -100,9 +100,12 @@ fn command(terminals: &Terminals, cli: &str) -> Result<CommandBuilder, String> {
     .ok_or_else(|| format!("{cli} was not found; install it or set runners.{cli}.path"))?;
     let mut command = CommandBuilder::new(program);
     command.cwd(&terminals.root);
-    for (name, _) in std::env::vars_os() {
-        if looks_secret(&name.to_string_lossy()) {
-            command.env_remove(&name);
+    // Exactly this process's variables: by default the library mixes in the
+    // registry's on Windows, which could point a CLI at another account.
+    command.env_clear();
+    for (name, value) in std::env::vars_os() {
+        if !looks_secret(&name.to_string_lossy()) {
+            command.env(&name, &value);
         }
     }
     command.env("TERM", "xterm-256color");

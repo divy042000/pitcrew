@@ -13,7 +13,7 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::agy::classify;
-use crate::probe::{find_program, probe_cli};
+use crate::probe::{find_program, probe_cli_as};
 use crate::process::Spec;
 use crate::runner::{Probe, RunError, RunHandle, RunRequest, Runner, SignedIn};
 use crate::stream::{Lines, drive, inside};
@@ -56,29 +56,28 @@ impl ClaudeRunner {
 }
 
 /// The command-line arguments for one run. The prompt goes on standard input.
-pub fn arguments(request: &RunRequest) -> Result<Vec<OsString>, RunError> {
+#[must_use]
+pub fn arguments(request: &RunRequest) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-p",
         "--output-format",
         "stream-json",
         "--verbose",
-        // Your personal allow rules, hooks and MCP servers don't apply to a worker.
-        "--setting-sources",
-        "project",
         "--strict-mcp-config",
+        "--setting-sources",
     ]
     .map(Into::into)
     .to_vec();
+    // Your personal hooks and rules don't apply to a worker. A reviewer loads none
+    // at all: the project's could have been written by the change it is reading.
+    args.push(match request.permission {
+        Permission::ReadOnly => "".into(),
+        _ => "project".into(),
+    });
     let flags: &[&str] = match request.permission {
         Permission::ReadOnly => &["--permission-mode", "dontAsk", "--tools", "Read,Glob,Grep"],
         Permission::Edit => &["--permission-mode", "acceptEdits"],
-        Permission::Full => {
-            return Err(RunError {
-                code: ErrorCode::CliError,
-                message: "pitcrew doesn't run claude with full permission; use read_only or edit"
-                    .into(),
-            });
-        }
+        Permission::Full => &["--permission-mode", "bypassPermissions"],
     };
     args.extend(flags.iter().map(Into::into));
     if let Some(model) = &request.model {
@@ -92,7 +91,7 @@ pub fn arguments(request: &RunRequest) -> Result<Vec<OsString>, RunError> {
         args.push("--allowedTools".into());
         args.extend(request.commands.iter().map(|c| format!("Bash({c})").into()));
     }
-    Ok(args)
+    args
 }
 
 /// What the stream says, as events.
@@ -270,7 +269,7 @@ impl Runner for ClaudeRunner {
     async fn probe(&self) -> Probe {
         let here = std::env::current_dir().unwrap_or_default();
         match self.program(&here) {
-            Some(program) => probe_cli("claude", Some(&program)).await,
+            Some(program) => probe_cli_as("claude", Some(&program), &self.env).await,
             None => Probe {
                 installed: false,
                 version: None,
@@ -293,7 +292,7 @@ impl Runner for ClaudeRunner {
         })?;
         let spec = Spec {
             program,
-            args: arguments(&request)?,
+            args: arguments(&request),
             cwd: request.cwd.clone(),
             stdin: Some(request.prompt.clone()),
             timeout: request.timeout,
@@ -372,15 +371,16 @@ mod tests {
     #[test]
     fn only_edits_and_the_cards_commands_are_allowed() {
         let args: Vec<String> = arguments(&request(Permission::Edit))
-            .unwrap()
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(args.contains(&"acceptEdits".to_string()));
         assert_eq!(args[args.len() - 2..], ["--allowedTools", "Bash(npm test)"]);
-        let read = arguments(&request(Permission::ReadOnly)).unwrap();
+        let read = arguments(&request(Permission::ReadOnly));
         assert!(!read.iter().any(|a| a == "--allowedTools"));
         assert!(read.iter().any(|a| a == "Read,Glob,Grep"));
-        assert!(arguments(&request(Permission::Full)).is_err());
+        assert!(!read.iter().any(|a| a == "project"));
+        let full = arguments(&request(Permission::Full));
+        assert!(full.iter().any(|a| a == "bypassPermissions"));
     }
 }

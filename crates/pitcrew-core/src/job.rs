@@ -53,7 +53,8 @@ impl JobStatus {
         matches!(
             (self, to),
             (Queued | Paused, Running | Cancelled | Failed)
-                | (Running, Succeeded | Failed | Cancelled | Paused)
+                // Back to queued when a warm session was lost, to start afresh.
+                | (Running, Queued | Succeeded | Failed | Cancelled | Paused)
                 | (Succeeded, Approved | Rejected)
                 // Only the founder may merge a change a reviewer rejected.
                 | (Rejected, Approved)
@@ -173,6 +174,9 @@ pub struct Job {
     /// The name of the hub client that asked for it.
     #[serde(default)]
     pub delegated_by: Option<String>,
+    /// What the CLI last reported for the whole session, when it counts that way.
+    #[serde(default)]
+    pub session_usage: Usage,
     /// The usage meter before and after the run, as a share of the window.
     #[serde(default)]
     pub meter_before: Option<f64>,
@@ -227,6 +231,7 @@ impl Job {
             started_ms: None,
             slot: None,
             delegated_by: None,
+            session_usage: Usage::default(),
             meter_before: None,
             meter_after: None,
             arm: None,

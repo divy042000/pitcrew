@@ -137,6 +137,12 @@ pub trait Runner: Send + Sync {
     /// The name used in configuration, such as `codex`.
     fn name(&self) -> &str;
 
+    /// Whether a resumed run reports the tokens of its whole session, earlier
+    /// runs included, instead of only its own.
+    fn counts_whole_session(&self) -> bool {
+        false
+    }
+
     /// Looks for the program and its status, without reading credential files.
     async fn probe(&self) -> Probe;
 

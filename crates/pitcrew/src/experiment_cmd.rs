@@ -67,6 +67,25 @@ pub fn all(root: &Path) -> Vec<Named> {
     found
 }
 
+/// Names of experiment files that can't be read.
+fn unreadable(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root.join(DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "toml"))
+        .filter(|path| {
+            fs::read_to_string(path)
+                .ok()
+                .is_none_or(|text| toml::from_str::<Experiment>(&text).is_err())
+        })
+        .filter_map(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    names
+}
+
 /// Fixes an experiment as it is now, if it isn't already fixed.
 pub fn lock(root: &Path, id: &str) -> std::io::Result<()> {
     let file = root.join(DIR).join(format!("{id}.toml"));
@@ -88,6 +107,9 @@ pub fn new(dir: &Path, id: &str, experiment: &Experiment, out: &mut impl Write) 
     if !(experiment.control_share > 0.0 && experiment.control_share <= 0.5) {
         bail!("--control-share must be above 0 and at most 0.5");
     }
+    if experiment.max_pairs < 10 {
+        bail!("--max-pairs must be at least 10; fewer can't show anything");
+    }
     let repo = Repo::discover(dir)?;
     let file = repo.root().join(DIR).join(format!("{id}.toml"));
     if file.exists() {
@@ -108,7 +130,11 @@ pub fn status(dir: &Path, out: &mut impl Write) -> Result<()> {
     let repo = Repo::discover(dir)?;
     let root = repo.root();
     let experiments = all(root);
-    if experiments.is_empty() {
+    let broken = unreadable(root);
+    for name in &broken {
+        writeln!(out, "{name}: the file isn't valid, so it is ignored")?;
+    }
+    if experiments.is_empty() && broken.is_empty() {
         writeln!(
             out,
             "no experiments; start one with `pitcrew experiment new`"

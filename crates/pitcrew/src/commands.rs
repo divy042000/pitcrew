@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use pitcrew_brain::instructions::replace_block;
 use pitcrew_core::calibrate::Overhead;
 use pitcrew_core::config::BUILT_IN_CLIS;
+use pitcrew_core::config::RunnerConfig;
 use pitcrew_core::ledger::summarize;
 use pitcrew_core::trust::trust;
 use pitcrew_core::{Autonomy, CardKind, Config, JobStatus, LoadedConfig};
@@ -201,10 +202,9 @@ const RUNNERS_AVAILABLE: [&str; 3] = ["claude", "codex", "agy"];
 /// external runners that have a `command` and are turned on. Claude Code is off unless `runners.claude.enabled` is set.
 #[must_use]
 pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
-    let settings = config.runner("agy");
-    let agy = (settings.enabled == Some(true)).then(|| {
-        let runner = AgyRunner::new("agy", settings.path.clone()).with_env(settings.env.clone());
-        Arc::new(runner) as Arc<dyn Runner>
+    let built_in = ["agy", "codex", "claude"].into_iter().filter_map(|cli| {
+        let settings = config.runner(cli);
+        (settings.enabled == Some(true)).then(|| driven(cli, cli, &settings))?
     });
     let others = config
         .runners
@@ -213,31 +213,25 @@ pub fn runners(config: &Config) -> Vec<Arc<dyn Runner>> {
             !BUILT_IN_CLIS.contains(&name.as_str()) && settings.enabled == Some(true)
         })
         .filter_map(|(name, settings)| {
-            if settings.driver.as_deref() == Some("agy") {
-                let runner = AgyRunner::new(name.clone(), settings.path.clone())
-                    .with_env(settings.env.clone());
-                return Some(Arc::new(runner) as Arc<dyn Runner>);
+            if let Some(driver) = &settings.driver {
+                return driven(name, driver, settings);
             }
             let argv = settings.command.clone().filter(|argv| !argv.is_empty())?;
             let runner = ExternalRunner::new(name.clone(), argv).with_env(settings.env.clone());
             Some(Arc::new(runner) as Arc<dyn Runner>)
-        })
-        .collect::<Vec<_>>();
-    let codex = config.runner("codex");
-    let codex = (codex.enabled == Some(true)).then(|| {
-        let runner = CodexRunner::new("codex", codex.path.clone()).with_env(codex.env.clone());
-        Arc::new(runner) as Arc<dyn Runner>
-    });
-    let claude = config.runner("claude");
-    let claude = (claude.enabled == Some(true)).then(|| {
-        let runner = ClaudeRunner::new("claude", claude.path.clone()).with_env(claude.env.clone());
-        Arc::new(runner) as Arc<dyn Runner>
-    });
-    agy.into_iter()
-        .chain(codex)
-        .chain(claude)
-        .chain(others)
-        .collect()
+        });
+    built_in.chain(others).collect()
+}
+
+/// The runner called `name` that uses pitcrew's support for `driver`.
+fn driven(name: &str, driver: &str, settings: &RunnerConfig) -> Option<Arc<dyn Runner>> {
+    let (path, env) = (settings.path.clone(), settings.env.clone());
+    Some(match driver {
+        "agy" => Arc::new(AgyRunner::new(name, path).with_env(env)),
+        "codex" => Arc::new(CodexRunner::new(name, path).with_env(env)),
+        "claude" => Arc::new(ClaudeRunner::new(name, path).with_env(env)),
+        _ => return None,
+    })
 }
 
 /// A stand-in worker for tests: speaks the line protocol and, with `write`,
@@ -316,10 +310,10 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
         }
         let version = probe.version.as_deref().unwrap_or("unknown version");
         if probe.signed_in == SignedIn::No {
-            let fix = if cli == "codex" {
-                "run `codex login`"
-            } else {
-                "run `agy` and sign in"
+            let fix = match cli {
+                "codex" => "run `codex login`",
+                "claude" => "run `claude auth login`",
+                _ => "run `agy login`",
             };
             writeln!(out, "FAIL  {cli} ({role}): {version}, not signed in; {fix}")?;
             problems += 1;
@@ -344,8 +338,10 @@ pub async fn doctor(dir: &Path, out: &mut impl Write) -> Result<()> {
         }
     }
     for (name, settings) in &config.runners {
-        if settings.driver.as_deref() == Some("agy") && !BUILT_IN_CLIS.contains(&name.as_str()) {
-            problems += check_agy_account(name, settings, out).await?;
+        if let Some(driver) = &settings.driver
+            && !BUILT_IN_CLIS.contains(&name.as_str())
+        {
+            problems += check_account(name, driver, settings, out).await?;
             continue;
         }
         let Some(argv) = settings.command.as_ref().filter(|a| !a.is_empty()) else {
@@ -926,43 +922,41 @@ pub fn fake_notify(file: &Path) -> Result<()> {
 }
 
 /// Checks one Antigravity account runner. Returns how many problems it found.
-async fn check_agy_account(
+async fn check_account(
     name: &str,
-    settings: &pitcrew_core::config::RunnerConfig,
+    driver: &str,
+    settings: &RunnerConfig,
     out: &mut impl Write,
 ) -> Result<u32> {
     if settings.enabled != Some(true) {
-        writeln!(out, "off   {name}: Antigravity account, turned off")?;
+        writeln!(out, "off   {name}: {driver} account, turned off")?;
         return Ok(0);
     }
-    let runner =
-        AgyRunner::new(name.to_string(), settings.path.clone()).with_env(settings.env.clone());
+    let Some(runner) = driven(name, driver, settings) else {
+        return Ok(0);
+    };
     let probe = runner.probe().await;
     if !probe.installed {
         writeln!(
             out,
-            "FAIL  {name}: agy not found; set runners.{name}.path to agy's full path"
+            "FAIL  {name}: {driver} not found; set runners.{name}.path to its full path"
         )?;
         return Ok(1);
     }
     let version = probe.version.unwrap_or_default();
-    match probe.signed_in {
+    let sign_in = match probe.signed_in {
         SignedIn::No => {
             writeln!(
                 out,
-                "FAIL  {name}: agy {version}, not signed in; run `agy login` for this account"
+                "FAIL  {name}: {driver} {version}, not signed in; sign in with the same env as \
+                 this account"
             )?;
             return Ok(1);
         }
-        SignedIn::Yes => writeln!(
-            out,
-            "ok    {name}: Antigravity account, agy {version}, signed in"
-        )?,
-        SignedIn::Unknown => writeln!(
-            out,
-            "ok    {name}: Antigravity account, agy {version}, sign-in not checked"
-        )?,
-    }
+        SignedIn::Yes => "signed in",
+        SignedIn::Unknown => "sign-in not checked",
+    };
+    writeln!(out, "ok    {name}: {driver} account, {version}, {sign_in}")?;
     Ok(0)
 }
 

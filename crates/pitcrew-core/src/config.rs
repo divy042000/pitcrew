@@ -46,8 +46,8 @@ pub struct RunnerConfig {
     /// nothing until a run ends, so this is the only way a stuck run is noticed.
     #[serde(default = "default_timeout_minutes")]
     pub timeout_minutes: u32,
-    /// Run this runner with a CLI pitcrew knows, under another name. Only `"agy"`:
-    /// one runner per Antigravity account, each with its own `path` and `env`.
+    /// Run this runner with a CLI pitcrew knows (`claude`, `codex` or `agy`),
+    /// under another name: one runner per account, each with its own `env`.
     #[serde(default)]
     pub driver: Option<String>,
     /// Command for a runner that isn't built in.
@@ -650,7 +650,7 @@ impl Config {
             .and_then(|r| {
                 r.vendor
                     .clone()
-                    .or_else(|| (r.driver.as_deref() == Some("agy")).then(|| "google".to_string()))
+                    .or_else(|| built_in_vendor(r.driver.as_deref()?).map(String::from))
             })
             .unwrap_or_else(|| cli.to_string())
     }
@@ -729,10 +729,12 @@ impl Config {
                 return invalid(format!("runners.{name}.env.{var} is refused: {why}"));
             }
             if let Some(driver) = &runner.driver
-                && (driver != "agy" || BUILT_IN_CLIS.contains(&name.as_str()))
+                && (!BUILT_IN_CLIS.contains(&driver.as_str())
+                    || BUILT_IN_CLIS.contains(&name.as_str()))
             {
                 return invalid(format!(
-                    "runners.{name}.driver must be \"agy\" and only for a runner you name yourself"
+                    "runners.{name}.driver must be claude, codex or agy, and only for a runner you \
+                     name yourself"
                 ));
             }
             if !BUILT_IN_CLIS.contains(&name.as_str())

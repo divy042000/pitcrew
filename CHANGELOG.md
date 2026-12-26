@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `pitcrew run "<goal>"`: one CLI plans, all of them build in parallel, another vendor reviews, and the result is merged. Cards move to another CLI when one is signed out, at a limit or failing.
+- Several accounts of Codex and Claude Code (`driver = "codex"` or `"claude"`), and `allow_full` now takes effect.
 - A documented way to run a second Antigravity account, and its quota reset time is now read with that account's settings.
 
 - `pitcrew dashboard --terminals`: the CLIs' own terminals on the dashboard, off by default.

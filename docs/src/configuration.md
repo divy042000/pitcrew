@@ -317,7 +317,8 @@ reports_to = "lead"
   resumes on **the same account**; it is never moved to another one.
 - Two runners with the same command and the same `env` are one account.
   `pitcrew doctor` warns about this.
-- `driver = "agy"` is the only driver so far. A runner with another CLI can still be a
+- `driver` can be `agy`, `codex` or `claude`. For Codex set `CODEX_HOME` in `env`, and for Claude
+  Code `CLAUDE_CONFIG_DIR`, to a folder per account. A runner with another CLI can still be a
   custom runner whose `command` speaks the [line protocol](adding-a-cli.md).
 
 Check the provider's terms before you spread work across accounts. Using
@@ -466,7 +467,8 @@ is reported as a failure.
 
 Codex is on by default. Sign in yourself with `codex login`, then check with `pitcrew doctor`.
 pitcrew runs `codex exec --json` with the `workspace-write` sandbox (`read-only` for reviews), and
-sends the task on standard input. It never runs Codex with full access.
+sends the task on standard input. On Windows it also turns on Codex's `unelevated` sandbox, because
+without one Codex can only read.
 
 > The output format follows Codex 0.178.0's published event types. It has **not** yet been checked
 > against a signed-in run, so treat the first cards as a test. Turn it off with
@@ -479,9 +481,11 @@ sends the task on standard input. It never runs Codex with full access.
 enabled = true
 ```
 
-pitcrew runs your own installed `claude -p`, signed in by you. A worker may edit files and run
-the card's check commands, and nothing else. Your personal settings, hooks and MCP servers are not
-loaded; the project's `.claude/settings.json` is.
+pitcrew runs your own installed `claude -p`, signed in by you. A worker may edit files, run
+the card's check commands, and run what Claude Code itself allows without asking inside the folder
+(simple file commands and read-only git). Your personal settings, hooks and MCP servers are not
+loaded; the project's `.claude/settings.json` is, except in reviews, which load no
+settings or hooks at all.
 
 Anthropic [allows](https://code.claude.com/docs/en/legal-and-compliance) running the unmodified
 binary with your own subscription, but its usage limits assume ordinary, individual use. Many
@@ -553,3 +557,44 @@ page itself. **Anyone who has that address can type into your CLIs**, so don't s
 
 The CLI runs unmodified and shows its own sign-in. Anthropic allows that; whether each vendor's
 terms cover a terminal hosted in another tool's page has not been confirmed with them.
+
+## `pitcrew run`: one goal, all your CLIs
+
+```console
+$ pitcrew run "add a /health endpoint with tests"
+```
+
+This needs no hub session. pitcrew asks one CLI (your `hub`, or `--plan-with`) to split the goal
+into cards, then hands them out. Cards that don't depend on each other or share files run at the same
+time, spread over every CLI that is signed in, the planner included. A CLI from another vendor reviews
+each change (a reviewer that gives no answer is asked twice, then the change goes on without it, marked
+"not reviewed") and it is merged into your branch; `pitcrew undo <job>` takes one back out.
+
+A card moves to another CLI when its CLI is signed out, missing, at a usage limit, or when its change
+fails the checks or is rejected. With nobody else left, a card at a limit waits for the reset.
+
+| Option | What it does |
+|---|---|
+| `--with claude,agy` | Use only these CLIs |
+| `--plan-with codex` | Who plans |
+| `--model agy=MODEL` | A model for one CLI; can be repeated |
+| `--plan-only` | Show the plan and stop |
+| `--no-review` | Merge without a second CLI's review |
+| `--yes` | Don't ask about high-risk changes |
+| `--full` | Workers run with no permission checks or sandbox |
+
+You are asked before a high-risk change is merged (dependencies, CI, protected paths), and before a
+medium-risk one that no other vendor could review. `--yes` turns that off. Checks run only commands
+listed in `[verify] allow`.
+
+## Full access
+
+```toml
+[permissions]
+default = "full"
+allow_full = true
+```
+
+Workers then run any command without asking: Codex with `danger-full-access`, Claude Code with
+`bypassPermissions` and `agy` with `--dangerously-skip-permissions`. A worktree does not contain
+them; they can reach everything you can. Reviews stay read-only.

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::agy::classify;
-use crate::probe::{find_program, probe_cli};
+use crate::probe::{find_program, probe_cli_as};
 use crate::process::Spec;
 use crate::runner::{Probe, RunError, RunHandle, RunRequest, Runner, SignedIn};
 use crate::stream::{Lines, drive, inside};
@@ -55,17 +55,12 @@ impl CodexRunner {
 }
 
 /// The command-line arguments for one run. The prompt goes on standard input.
-pub fn arguments(request: &RunRequest) -> Result<Vec<OsString>, RunError> {
+#[must_use]
+pub fn arguments(request: &RunRequest) -> Vec<OsString> {
     let sandbox = match request.permission {
         Permission::ReadOnly => "read-only",
         Permission::Edit => "workspace-write",
-        Permission::Full => {
-            return Err(RunError {
-                code: ErrorCode::CliError,
-                message: "pitcrew doesn't run codex with full permission; use read_only or edit"
-                    .into(),
-            });
-        }
+        Permission::Full => "danger-full-access",
     };
     let mut args: Vec<OsString> = vec!["exec".into()];
     if request.resume.is_some() {
@@ -75,6 +70,10 @@ pub fn arguments(request: &RunRequest) -> Result<Vec<OsString>, RunError> {
     args.push("--skip-git-repo-check".into());
     // `exec resume` has no `--sandbox`, so both forms use the setting.
     args.extend(["-c".into(), format!("sandbox_mode=\"{sandbox}\"").into()]);
+    if cfg!(windows) && request.permission == Permission::Edit {
+        // Without this Codex falls back to read-only on Windows and can't edit.
+        args.extend(["-c".into(), "windows.sandbox=\"unelevated\"".into()]);
+    }
     if let Some(model) = &request.model {
         args.extend(["--model".into(), model.into()]);
     }
@@ -83,7 +82,7 @@ pub fn arguments(request: &RunRequest) -> Result<Vec<OsString>, RunError> {
     }
     // `-` reads the prompt from standard input.
     args.push("-".into());
-    Ok(args)
+    args
 }
 
 /// What the stream says, as events.
@@ -238,10 +237,14 @@ impl Runner for CodexRunner {
         &self.name
     }
 
+    fn counts_whole_session(&self) -> bool {
+        true
+    }
+
     async fn probe(&self) -> Probe {
         let here = std::env::current_dir().unwrap_or_default();
         match self.program(&here) {
-            Some(program) => probe_cli("codex", Some(&program)).await,
+            Some(program) => probe_cli_as("codex", Some(&program), &self.env).await,
             None => Probe {
                 installed: false,
                 version: None,
@@ -264,7 +267,7 @@ impl Runner for CodexRunner {
         })?;
         let spec = Spec {
             program,
-            args: arguments(&request)?,
+            args: arguments(&request),
             cwd: request.cwd.clone(),
             stdin: Some(request.prompt.clone()),
             timeout: request.timeout,
@@ -305,15 +308,16 @@ mod tests {
 
     #[test]
     fn a_new_run_and_a_resumed_one_keep_the_sandbox() {
-        let new = text(&arguments(&request(Permission::Edit, None)).unwrap());
+        let new = text(&arguments(&request(Permission::Edit, None)));
         assert_eq!(new[..2], ["exec", "--json"]);
         assert!(new.contains(&"sandbox_mode=\"workspace-write\"".to_string()));
         assert_eq!(new.last().map(String::as_str), Some("-"));
-        let again = text(&arguments(&request(Permission::ReadOnly, Some("t1"))).unwrap());
+        let again = text(&arguments(&request(Permission::ReadOnly, Some("t1"))));
         assert_eq!(again[..2], ["exec", "resume"]);
         assert!(again.contains(&"sandbox_mode=\"read-only\"".to_string()));
         assert_eq!(again[again.len() - 2..], ["t1", "-"]);
-        assert!(arguments(&request(Permission::Full, None)).is_err());
+        let full = text(&arguments(&request(Permission::Full, None)));
+        assert!(full.contains(&"sandbox_mode=\"danger-full-access\"".to_string()));
     }
 
     #[test]

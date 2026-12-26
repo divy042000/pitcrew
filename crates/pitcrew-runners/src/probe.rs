@@ -33,7 +33,7 @@ pub fn find_program(program: &str, cwd: &Path) -> Option<PathBuf> {
 }
 
 /// Runs a command and returns whether it succeeded and everything it printed.
-async fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
+async fn ask(program: &Path, args: &[&str], env: &[(String, String)]) -> Option<(bool, String)> {
     let spec = Spec {
         program: program.to_path_buf(),
         args: args.iter().map(Into::into).collect(),
@@ -41,7 +41,7 @@ async fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
         stdin: None,
         timeout: LIMIT,
         keep_env: Vec::new(),
-        env: Vec::new(),
+        env: env.to_vec(),
     };
     let (_keep, never) = watch::channel(false);
     let mut text = String::new();
@@ -61,6 +61,8 @@ fn signed_in(cli: &str, success: bool, output: &str) -> SignedIn {
     match cli {
         "codex" if output.contains("not logged in") => SignedIn::No,
         "codex" if success && output.contains("logged in") => SignedIn::Yes,
+        "claude" if output.contains("\"loggedin\": true") => SignedIn::Yes,
+        "claude" if output.contains("\"loggedin\": false") => SignedIn::No,
         "agy" if output.contains("sign in") => SignedIn::No,
         "agy" if success => SignedIn::Yes,
         _ => SignedIn::Unknown,
@@ -69,6 +71,11 @@ fn signed_in(cli: &str, success: bool, output: &str) -> SignedIn {
 
 /// Checks a built-in CLI: `claude`, `codex` or `agy`.
 pub async fn probe_cli(cli: &str, configured: Option<&Path>) -> Probe {
+    probe_cli_as(cli, configured, &[]).await
+}
+
+/// `probe_cli` for one account, whose sign-in folder is set in `env`.
+pub async fn probe_cli_as(cli: &str, configured: Option<&Path>, env: &[(String, String)]) -> Probe {
     let Some(program) = locate(cli, configured) else {
         return Probe {
             installed: false,
@@ -76,17 +83,17 @@ pub async fn probe_cli(cli: &str, configured: Option<&Path>) -> Probe {
             signed_in: SignedIn::Unknown,
         };
     };
-    let version = ask(&program, &["--version"])
+    let version = ask(&program, &["--version"], env)
         .await
         .and_then(|(ok, text)| ok.then(|| text.lines().next().unwrap_or_default().to_string()));
     let status: Option<&[&str]> = match cli {
         "codex" => Some(&["login", "status"]),
         "agy" => Some(&["login", "--status"]),
-        // Claude Code has no status command we can rely on.
+        "claude" => Some(&["auth", "status"]),
         _ => None,
     };
     let signed_in = match status {
-        Some(args) => ask(&program, args)
+        Some(args) => ask(&program, args, env)
             .await
             .map_or(SignedIn::Unknown, |(ok, text)| signed_in(cli, ok, &text)),
         None => SignedIn::Unknown,
@@ -113,6 +120,8 @@ mod tests {
         assert_eq!(signed_in("agy", false, agy), SignedIn::No);
         assert_eq!(signed_in("agy", false, "network error"), SignedIn::Unknown);
         assert_eq!(signed_in("claude", true, ""), SignedIn::Unknown);
+        let claude = "{\n  \"loggedIn\": true,\n";
+        assert_eq!(signed_in("claude", true, claude), SignedIn::Yes);
     }
 
     #[test]

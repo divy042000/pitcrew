@@ -76,6 +76,8 @@ const DEFAULT_CARD_TOKENS: u64 = 20_000;
 const WINDOW_MARGIN: f64 = 0.15;
 /// Wait after a usage limit when the CLI doesn't say when it resets.
 const DEFAULT_PAUSE_MS: u64 = 60 * 60 * 1000;
+/// How long a worker that is signed out or missing is left alone.
+const UNUSABLE_MS: u64 = 5 * 60 * 1000;
 /// Pauses after which a job gives up.
 const MAX_PAUSES: u32 = 20;
 /// What a worker is told when it continues after a usage limit.
@@ -235,6 +237,8 @@ type SessionKey = (String, Option<String>, Option<String>, String);
 /// One warm session.
 struct Session {
     id: String,
+    /// What the CLI last reported for all of it.
+    total: Usage,
     cards: u32,
     tokens: u64,
 }
@@ -278,6 +282,9 @@ pub struct JobManager {
     active: Mutex<HashMap<Ulid, watch::Sender<bool>>>,
     /// Workers at a usage limit, with when each may be used again.
     limited: Mutex<HashMap<String, u64>>,
+    /// Workers that turned out to be signed out or missing, with when to try
+    /// each again.
+    unusable: Mutex<HashMap<String, u64>>,
     /// Held while a usage window is read, changed and saved.
     windows: Mutex<()>,
     /// When the hub last called a tool, in milliseconds. Background work waits
@@ -287,8 +294,8 @@ pub struct JobManager {
     hub_client: Mutex<Option<String>>,
     /// Terminal slot numbers currently held, per runner name.
     taken: Mutex<BTreeMap<String, BTreeSet<u32>>>,
-    /// The last usage meter reading each runner sent during a run.
-    meters: Mutex<HashMap<String, f64>>,
+    /// The last job on each CLI that sent a usage meter reading.
+    metered: Mutex<HashMap<String, Ulid>>,
     /// Sessions free to take another card, for as long as this process lives.
     sessions: Mutex<HashMap<SessionKey, Session>>,
     /// The charter as it was when this process started. Autonomy only counts
@@ -328,11 +335,12 @@ impl JobManager {
             slots,
             active: Mutex::default(),
             limited: Mutex::default(),
+            unusable: Mutex::default(),
             windows: Mutex::default(),
             hub_seen_ms: AtomicU64::new(now_ms()),
             hub_client: Mutex::default(),
             taken: Mutex::default(),
-            meters: Mutex::default(),
+            metered: Mutex::default(),
             sessions: Mutex::default(),
             charter,
         }))
@@ -548,6 +556,7 @@ impl JobManager {
             .work(&job, &card, &worktree, runner, &mut cancelled)
             .await?;
         self.count_usage(&job, &outcome);
+        let job = self.meter_reading(job, &outcome)?;
         if let Some((code, message)) = outcome.error {
             if matches!(code, ErrorCode::RateLimited | ErrorCode::QuotaExhausted) {
                 let until = outcome
@@ -662,6 +671,8 @@ impl JobManager {
                 .filter(|j| j.purpose == Purpose::Build)
                 .filter(|j| matches!(j.status, JobStatus::Failed | JobStatus::Rejected))
                 .filter(|j| j.role.as_deref() == Some(level))
+                // A worker that couldn't run says nothing about the card.
+                .filter(|j| !j.error.is_some_and(ErrorCode::should_fail_over))
                 .count();
             if tried < TRIES_PER_LEVEL {
                 break;
@@ -695,6 +706,7 @@ impl JobManager {
                 && self.config.runner(cli).enabled == Some(true)
                 && self.runners.contains_key(cli)
                 && self.limited_until(cli).is_none()
+                && !self.is_unusable(cli)
                 && room(cli)
         };
         let options = available_staff(found, ready);
@@ -707,6 +719,30 @@ impl JobManager {
             Purpose::Build,
             Some(level.to_string()),
         )
+    }
+
+    fn is_unusable(&self, cli: &str) -> bool {
+        let unusable = self.unusable.lock().unwrap_or_else(PoisonError::into_inner);
+        unusable.get(cli).is_some_and(|until| *until > now_ms())
+    }
+
+    /// After a worker turned out to be signed out or missing: leaves it alone for
+    /// a while, and puts a card that was given to a role back in the queue so
+    /// that another of the role's staff takes it.
+    fn pass_on(&self, job: &Job, code: ErrorCode) {
+        if !matches!(code, ErrorCode::AuthRequired | ErrorCode::CliMissing) {
+            return;
+        }
+        self.unusable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(job.cli.clone(), now_ms() + UNUSABLE_MS);
+        if job.purpose == Purpose::Build
+            && let Some(role) = &job.role
+        {
+            // If this fails the card is simply a failed one, as reported.
+            let _ = self.store.enqueue(&job.card_id, role, now_ms());
+        }
     }
 
     /// Refuses a card that leaves too much to the smallest models: it must name
@@ -777,8 +813,32 @@ impl JobManager {
         )
     }
 
+    /// Gives a card to `cli`, telling it what to know from an earlier try.
+    pub fn delegate_told(
+        self: &Arc<Self>,
+        card_id: &str,
+        cli: &str,
+        model: Option<String>,
+        feedback: Option<String>,
+    ) -> Result<Job, JobError> {
+        self.delegate_with(card_id, cli, model, feedback, Purpose::Build, None)
+    }
+
+    /// The job as it is now, once nothing is still working on it; `None` until
+    /// then. A paused job counts as settled.
+    pub fn settled(&self, id: Ulid) -> Result<Option<Job>, JobError> {
+        let job = self.store.get(id)?;
+        let busy = match job.status {
+            JobStatus::Queued | JobStatus::Running => true,
+            JobStatus::Paused => false,
+            _ => self.active().contains_key(&id),
+        };
+        Ok((!busy).then_some(job))
+    }
+
     /// What went wrong with a job, in words a worker can act on.
-    fn feedback_for(&self, job: &Job) -> String {
+    #[must_use]
+    pub fn feedback_for(&self, job: &Job) -> String {
         let mut lines = Vec::new();
         lines.extend(
             job.rejected_because
@@ -1538,6 +1598,7 @@ impl JobManager {
             used = (session.cards, session.tokens);
             job = self.store.update(job.id, |j| {
                 j.session_id = Some(session.id);
+                j.session_usage = session.total;
                 j.warm = true;
             })?;
         }
@@ -1555,33 +1616,38 @@ impl JobManager {
                 },
             };
             let slot = self.take_slot(&job.cli);
-            // Another pitcrew may have picked up the same paused job.
-            let mut claimed = true;
-            job = self.store.update(job.id, |j| {
-                claimed = matches!(j.status, JobStatus::Queued | JobStatus::Paused);
-                if claimed {
-                    j.status = JobStatus::Running;
-                    j.started_ms = Some(now_ms());
-                    j.slot = Some(slot.n);
-                    j.resume_at_ms = None;
-                    j.worktree = Some(worktree.path.clone());
-                    j.branch = Some(worktree.branch.clone());
-                }
-            })?;
-            if !claimed {
+            let Some(claimed) = self.claim(job.id, slot.n, &worktree)? else {
                 return Ok(());
-            }
+            };
+            job = claimed;
 
             let _beat = self.heartbeat(job.id);
             let started = Instant::now();
             // Only the first run of a job: the change since then is the job's.
             if job.meter_before.is_none() {
-                let before = self.meter(&job.cli, runner.as_ref()).await;
+                let before = runner.meter().await;
                 job = self.store.update(job.id, |j| j.meter_before = before)?;
             }
             let mut outcome = self
                 .work(&job, &card, &worktree, runner.clone(), &mut cancelled)
                 .await?;
+            // The session of an earlier card couldn't be continued. That is no fault
+            // of this card, so it starts afresh.
+            if job.warm
+                && job.pauses == 0
+                && matches!(
+                    outcome.error,
+                    Some((ErrorCode::CliError | ErrorCode::ParseError, _))
+                )
+                && !*cancelled.borrow()
+            {
+                used = (0, 0);
+                job = self.start_cold(&job, &outcome)?;
+                continue;
+            }
+            if runner.counts_whole_session() {
+                job = self.own_usage(&job, &mut outcome)?;
+            }
             self.count_usage(&job, &outcome);
             // Our own clock, when the CLI doesn't say how long it took.
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1593,10 +1659,7 @@ impl JobManager {
                 outcome.session_id.clone_from(&job.session_id);
             }
 
-            if let Some(used) = outcome.meter {
-                let mut meters = self.meters.lock().unwrap_or_else(PoisonError::into_inner);
-                meters.insert(job.cli.clone(), used);
-            }
+            job = self.meter_reading(job, &outcome)?;
 
             let at_limit = matches!(
                 outcome.error,
@@ -1607,10 +1670,11 @@ impl JobManager {
             }
             job = self.pause(&job, &card, &worktree, outcome)?;
         };
-        let after = self.meter(&job.cli, runner.as_ref()).await;
+        let after = runner.meter().await;
         let exploration = self.exploration(job.id, &card, &worktree.path);
         let job = self.store.update(job.id, |j| {
-            j.meter_after = after;
+            // A CLI that only reports during a run gets this from the next one.
+            j.meter_after = after.or(j.meter_after);
             j.exploration = exploration;
         })?;
         let session = outcome.session_id.clone().map(|id| {
@@ -1618,6 +1682,7 @@ impl JobManager {
                 outcome.usage.input_tokens.unwrap_or(0) + outcome.usage.output_tokens.unwrap_or(0);
             Session {
                 id,
+                total: job.session_usage.clone(),
                 cards: used.0 + 1,
                 tokens: used.1 + taken,
             }
@@ -1626,11 +1691,54 @@ impl JobManager {
             .await?;
         // Only a session whose card passed is worth continuing.
         if let Some((key, session)) = key.zip(session)
-            && self.store.get(job.id)?.status == JobStatus::Succeeded
+            && matches!(
+                self.store.get(job.id)?.status,
+                JobStatus::Succeeded | JobStatus::Merged
+            )
         {
             self.keep_session(key, session);
         }
         Ok(())
+    }
+
+    /// Marks a waiting job as running. `None` if another pitcrew has already
+    /// picked up the same paused job.
+    fn claim(&self, id: Ulid, slot: u32, worktree: &Worktree) -> Result<Option<Job>, JobError> {
+        let mut claimed = true;
+        let job = self.store.update(id, |j| {
+            claimed = matches!(j.status, JobStatus::Queued | JobStatus::Paused);
+            if claimed {
+                j.status = JobStatus::Running;
+                // Kept over a pause, as the meter reading before it is.
+                j.started_ms.get_or_insert_with(now_ms);
+                j.slot = Some(slot);
+                j.resume_at_ms = None;
+                j.worktree = Some(worktree.path.clone());
+                j.branch = Some(worktree.branch.clone());
+            }
+        })?;
+        Ok(claimed.then_some(job))
+    }
+
+    /// Puts a job whose warm session couldn't be continued back to start afresh.
+    fn start_cold(&self, job: &Job, outcome: &Outcome) -> Result<Job, JobError> {
+        let job = self.store.update(job.id, |j| {
+            j.status = JobStatus::Queued;
+            j.session_id = None;
+            j.session_usage = Usage::default();
+            j.warm = false;
+        })?;
+        self.note(&job, "warm_failed", json!({"error": outcome.error}))?;
+        Ok(job)
+    }
+
+    /// Reduces a whole session's usage to this run's part of it.
+    fn own_usage(&self, job: &Job, outcome: &mut Outcome) -> Result<Job, JobError> {
+        let total = outcome.usage.clone();
+        if job.session_id.is_some() {
+            outcome.usage = total.since(&job.session_usage);
+        }
+        Ok(self.store.update(job.id, |j| j.session_usage = total)?)
     }
 
     /// The warm session this job could continue or leave behind. None unless
@@ -1726,13 +1834,26 @@ impl JobManager {
         let _ = pitcrew_brain::learned::record(&self.brain(), &card.files_in_scope, &needed);
     }
 
-    /// The usage meter now: what the CLI says, else the last reading it sent.
-    async fn meter(&self, cli: &str, runner: &dyn Runner) -> Option<f64> {
-        if let Some(now) = runner.meter().await {
-            return Some(now);
+    /// Takes the meter reading a CLI sent during a run. It comes before the run's
+    /// work is counted, so it is where this job starts and where the job before it
+    /// on the same CLI ended.
+    fn meter_reading(&self, job: Job, outcome: &Outcome) -> Result<Job, JobError> {
+        let Some(reading) = outcome.meter else {
+            return Ok(job);
+        };
+        let earlier = {
+            let mut last = self.metered.lock().unwrap_or_else(PoisonError::into_inner);
+            last.insert(job.cli.clone(), job.id)
+        };
+        if let Some(id) = earlier.filter(|id| *id != job.id) {
+            let done = self.store.update(id, |j| j.meter_after = Some(reading))?;
+            if done.ended_ms.is_some() {
+                self.account(&done);
+            }
         }
-        let meters = self.meters.lock().unwrap_or_else(PoisonError::into_inner);
-        meters.get(cli).copied()
+        Ok(self.store.update(job.id, |j| {
+            j.meter_before.get_or_insert(reading);
+        })?)
     }
 
     /// Adds one run to its CLI's usage window, and notes a limit if it hit one.
@@ -1936,7 +2057,7 @@ impl JobManager {
             model: job.model.clone(),
             permission: match self.config.permissions.default {
                 _ if reviewing => Permission::ReadOnly,
-                Permission::Full => Permission::Edit,
+                Permission::Full if !self.config.permissions.allow_full => Permission::Edit,
                 other => other,
             },
             resume: job.session_id.clone(),
@@ -1997,6 +2118,32 @@ impl JobManager {
             .join("map.json")
     }
 
+    /// Records a run that ended in an error of the CLI's.
+    fn conclude_failed(
+        &self,
+        job: &Job,
+        code: ErrorCode,
+        outcome: Outcome,
+    ) -> Result<(), JobError> {
+        let message = outcome
+            .error
+            .map(|(_, message)| message)
+            .unwrap_or_default();
+        self.finish(job.id, |j| {
+            j.status = if code == ErrorCode::Cancelled {
+                JobStatus::Cancelled
+            } else {
+                JobStatus::Failed
+            };
+            j.error = Some(code);
+            j.session_id = outcome.session_id;
+            j.usage = outcome.usage;
+            j.summary = Some(clip(&message, SUMMARY_CHARS));
+        })?;
+        self.pass_on(job, code);
+        Ok(())
+    }
+
     /// Commits the change, runs the card's commands and records the verdict.
     async fn conclude(
         &self,
@@ -2006,19 +2153,8 @@ impl JobManager {
         outcome: Outcome,
         cancelled: watch::Receiver<bool>,
     ) -> Result<(), JobError> {
-        if let Some((code, message)) = outcome.error {
-            let status = if code == ErrorCode::Cancelled {
-                JobStatus::Cancelled
-            } else {
-                JobStatus::Failed
-            };
-            return self.finish(job.id, |j| {
-                j.status = status;
-                j.error = Some(code);
-                j.session_id = outcome.session_id;
-                j.usage = outcome.usage;
-                j.summary = Some(clip(&message, SUMMARY_CHARS));
-            });
+        if let Some((code, _)) = outcome.error {
+            return self.conclude_failed(job, code, outcome);
         }
 
         self.repo

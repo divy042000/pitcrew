@@ -77,6 +77,22 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// What was used after `earlier`, when both are totals of one session. The
+    /// time is left out, since not every CLI counts it the same way.
+    #[must_use]
+    pub fn since(&self, earlier: &Self) -> Self {
+        let less = |a: Option<u64>, b: Option<u64>| a.map(|a| a.saturating_sub(b.unwrap_or(0)));
+        Self {
+            input_tokens: less(self.input_tokens, earlier.input_tokens),
+            output_tokens: less(self.output_tokens, earlier.output_tokens),
+            cache_read_tokens: less(self.cache_read_tokens, earlier.cache_read_tokens),
+            cost_usd_estimate: self
+                .cost_usd_estimate
+                .map(|a| (a - earlier.cost_usd_estimate.unwrap_or(0.0)).max(0.0)),
+            duration_ms: None,
+        }
+    }
+
     /// Adds what another run of the same job used.
     pub fn add(&mut self, other: &Self) {
         let sum = |a: &mut Option<u64>, b: Option<u64>| {
@@ -167,6 +183,17 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resumed_sessions_total_gives_only_the_new_part() {
+        let total = |input, output| Usage {
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            ..Usage::default()
+        };
+        assert_eq!(total(2400, 68).since(&total(1200, 34)), total(1200, 34));
+        assert_eq!(total(10, 1).since(&Usage::default()), total(10, 1));
+    }
 
     #[test]
     fn events_have_a_type_and_data_envelope() {

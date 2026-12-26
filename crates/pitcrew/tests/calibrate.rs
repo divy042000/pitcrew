@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use pitcrew::calibrate_cmd::{export, measure, show};
 use pitcrew::experiment_cmd;
-use pitcrew_core::Event;
 use pitcrew_core::experiment::{Experiment, Metric};
-use pitcrew_runners::FakeRunner;
+use pitcrew_core::{ErrorCode, Event, JobStatus};
+use pitcrew_runners::{FakeRunner, Probe, RunError, RunHandle, RunRequest, Runner};
+use tokio::sync::mpsc;
 
 #[tokio::test]
 async fn an_empty_task_is_measured() {
@@ -89,4 +90,57 @@ async fn an_experiment_labels_cards_and_is_fixed_once_it_has_one() {
     experiment_cmd::status(dir.path(), &mut out).unwrap();
     let said = String::from_utf8(out).unwrap();
     assert!(said.contains("it is ignored"), "{said}");
+}
+
+/// A worker that can't continue any session.
+struct Forgetful(FakeRunner);
+
+#[async_trait::async_trait]
+impl Runner for Forgetful {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    async fn probe(&self) -> Probe {
+        self.0.probe().await
+    }
+    async fn start(
+        &self,
+        request: RunRequest,
+        events: mpsc::Sender<Event>,
+    ) -> Result<RunHandle, RunError> {
+        if request.resume.is_none() {
+            return self.0.start(request, events).await;
+        }
+        let mut lost = FakeRunner::succeeding("codex", "");
+        let failed = Event::Failed {
+            code: ErrorCode::CliError,
+            message: "no such session".into(),
+        };
+        lost.events = vec![(Duration::ZERO, failed)];
+        lost.start(request, events).await
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_continued_does_not_fail_the_card() {
+    let mut worker = common::writer("codex");
+    let started = Event::Started {
+        session_id: Some("s-1".into()),
+        model: None,
+    };
+    worker.events.insert(0, (Duration::ZERO, started));
+    let requests = worker.requests.clone();
+    let config = "[brain]\nwarm_sessions = true\n";
+    let (_dir, jobs) = common::project_with(config, |_| vec![Arc::new(Forgetful(worker))]);
+    for id in ["C-1", "C-2"] {
+        let mut card = common::card(id, "git cat-file -e HEAD:out.txt");
+        card.epic = Some("E-1".into());
+        jobs.create_card(&card).unwrap();
+        let job = jobs.delegate(id, "codex", None).unwrap();
+        let done = jobs.wait(job.id, Duration::from_secs(60)).await.unwrap();
+        assert_eq!(done.status, JobStatus::Succeeded, "{:?}", done.summary);
+        assert!(!done.warm);
+    }
+    // Both cards reached the worker without a session to continue.
+    assert_eq!(requests.lock().unwrap().len(), 2);
 }

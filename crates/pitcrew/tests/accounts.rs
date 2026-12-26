@@ -159,7 +159,9 @@ fn an_antigravity_account_is_a_runner_with_the_agy_driver() {
             .iter()
             .any(|w| w.contains("one account"))
     );
-    // Only agy can be a driver, and not under a built-in name.
+    // Only a built-in CLI can be a driver, and not under a built-in name.
+    let codex = Config::from_toml("[runners.work]\nenabled = true\ndriver = \"codex\"\n");
+    assert_eq!(codex.unwrap().config.vendor("work"), "openai");
     assert!(Config::from_toml("[runners.x]\ndriver = \"other\"\n").is_err());
     assert!(Config::from_toml("[runners.codex]\ndriver = \"agy\"\n").is_err());
 }

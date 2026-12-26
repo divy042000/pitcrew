@@ -96,13 +96,14 @@ pub fn pairs(entries: &[LedgerEntry], id: &str, metric: Metric) -> Vec<f64> {
         let card = cards.entry(&e.card_id).or_insert_with(|| Done {
             control: group == "control",
             stratum: format!("{}:{:?}:{:?}:{size}", e.cli, e.kind, e.difficulty),
-            ended_ms: 0,
+            ended_ms: u64::MAX,
             tokens: 0.0,
             passed: false,
         });
         card.tokens += tokens;
         card.passed |= e.passed();
-        card.ended_ms = card.ended_ms.max(e.ended_ms);
+        // The first try, so that a retry doesn't change who is paired with whom.
+        card.ended_ms = card.ended_ms.min(e.ended_ms);
     }
     let mut strata: BTreeMap<String, [Vec<Done>; 2]> = BTreeMap::new();
     for card in cards.into_values() {
